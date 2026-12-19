@@ -1,0 +1,3951 @@
+0001   0000             ; https://home.hccnet.nl/h.g.muller/chess.html.
+0002   0000             ; https://www.chessprogramming.org/Harm_Geert_Muller
+0003   0000             ;
+0004   0000             ; Chess Program USURPATOR II
+0005   0000             ; as published in the book Computerschaak 1983 HG Muller Wolfkamp Uitgeverij
+0006   0000             ; See the book for the original listing.
+0007   0000             ;
+0008   0000             ; translated to English (based upon an anonymous CW Moser assembler formatted source)
+0009   0000             ; to standard 6502 assembler (ptasm)
+0010   0000             ; Target is KIM-1
+0011   0000             ;  KIM-1 VT100 
+0012   0000             ;  Hans Otten, 2026 with the help of Claude
+0013   0000             ;
+0014   0000             ; December 2026: checked against the listing in the book (all addresses
+0015   0000             ; and bytes of the AIM 65 version are the same as in the book, apart from
+0016   0000             ; the work area) and fixed (marked FIX):
+0017   0000             ;  - the work area: DEKCNT 
+0018   0000             ;    WORK ($3400), NOTA = WORK+576, TOREN = NOTA+64
+0019   0000             ;
+0020   0000             ; Starts at $2000
+0021   0000             ;
+0022   0000             ; VT100: define VT100 for the VT100 version
+0023   0000             ; legal moves only, check, mate and stalemate shown, levels 1-4.
+0024   0000             ; The VT100 code is at $4000-$4CFF, the engine is unchanged.
+0025   0000             ; Start at $4000
+0026   0000             ;
+0027   0000             ;  Build: ptasm -65 -x3 -g1 -s -l "USURPATOR.ASM" "CHESSVT.pap"  "USURPATOR.lst" "USURPATOR.sym"
+0028   0000             ;  PTASM is on https://github.com/hansotten/ptasm 
+0029   0000             ;
+0030   0000             ;#DEFINE VT100
+0031   0000             ;
+0032   0000             ;
+0033   0000             ;    ***********************************
+0034   0000             ;    *       USURPATOR II              *
+0035   0000             ;    * CHESS  PROGRAM FOR THE 6502     *
+0036   0000             ;    * Author: H.G. MULLER             *
+0037   0000             ;    * COPYRIGHT 1983                  * 
+0038   0000             ;    ***********************************
+0039   0000             ;
+0040   0000             ; The program starts at $2000 and asks for input.
+0041   0000             ; A move is entered as begin-endfield, for example E2E4
+0042   0000             ; The move is checked for legality and if yes, performed.
+0043   0000             ; A '?' is typed if an error is found.
+0044   0000             ; The computer will perform a move if your press Return.
+0045   0000             ; The computer will now type all kind of information.
+0046   0000             ; Remove STATUS if not wanted.
+0047   0000             ; when the thinking has finished the number of the move and 
+0048   0000             ; the move is printed.
+0049   0000             ;
+0050   0000             ; The variable BUDGET determines the amount of time thinking.
+0051   0000             ; 7 is a good value for a fast game.
+0052   0000             ; Also adapt the instruction at SPEED ($2053)
+0053   0000             ;
+0054   0000             ; Memory use (KIM-1):
+0055   0000             ;   $0000-$00DB  zero page: the board BORD ($00-$3F), MARK ($40-$7F),
+0056   0000             ;                variables (the KIM-1 monitor uses $EF-$FF)
+0057   0000             ;   $00E0-$00E1  VT100 version only: text pointer
+0058   0000             ;   $0100-$01FF  stack, the engine also reads values on the stack
+0059   0000             ;   $2000-$2FBC  program
+0060   0000             ;   $32C0-$32FF  POSVAL table
+0061   0000             ;   $3300-$33FF  tables RANGE, XDIR, YDIR, GRP, PRICE, WTAB, BEG, RICHT,
+0062   0000             ;                SCOD
+0063   0000             ;   $3400-$3687  work area during the thinking: 9 levels of 64 bytes
+0064   0000             ;                (DEKCNT), NOTA ($3640) and TOREN ($3680)
+0065   0000             ;   $36FF        TTY version only: the byte STATUS prints
+0066   0000             ;   $4000-$4CFF  VT100 version only
+0067   0000             ; $0200-$1FFF is not used. RAM needed: $2000-$36FF for the TTY version,
+0068   0000             ; $2000-$4CFF for the VT100 version.
+0069   0000             ; 
+0070   0000             ;Parameters and External routines
+0071   0000             ;
+0072   0000             SCHAAK 	= 	$3900
+0073   0000             MAT 	= 	0-$2800
+0074   0000             FMAT 	= 	0-$2300
+0075   0000             OSTK 	= 	$107
+0076   0000             SAVS 	= 	$106
+0077   0000             SAVT 	= 	$105
+0078   0000             BUDGET 		= 10
+0079   0000             ;
+0080   0000             ;
+0081   0000             ; Parameter
+0082   0000             ;
+0083   0000             TPZ 	= 	120 		;Time (s) per move
+0084   0000             MSCHK 	= 	0-SCHAAK
+0085   0000             TIME 	= 	50000-2
+0086   0000             ;
+0087   0000             ; Variables
+0088   0000             ;
+0089   0000             ; zeropage
+0090   0000             ;
+0091   0000             BORD 	= 	0
+0092   0000             MARK 	= 	BORD+64
+0093   0000             ETYD 	= 	MARK+64
+0094   0000             MTYD 	= 	ETYD+2
+0095   0000             KLEUR 	= 	MTYD+6
+0096   0000             ZETTEN 	= 	KLEUR+1
+0097   0000             DEPTH 	= 	ZETTEN+1
+0098   0000             COST 	= 	DEPTH+1
+0099   0000             MAXDEP 	= 	COST+1
+0100   0000             MAXCOS 	= 	MAXDEP+1
+0101   0000             STUK 	= 	MAXCOS+1
+0102   0000             TOSTUK 	= 	STUK+1
+0103   0000             MODE 	= 	TOSTUK+1
+0104   0000             KCNT 	= 	MODE+1
+0105   0000             TOX 	= 	KCNT+1
+0106   0000             TOY 	= 	TOX+1
+0107   0000             PROCES 	= 	TOY+1
+0108   0000             ZET 	= 	PROCES+2
+0109   0000             MAXVAL 	= 	ZET+3
+0110   0000             STAVAL 	= 	MAXVAL+2
+0111   0000             DYNVAL 	= 	STAVAL+2
+0112   0000             LIMIT 	= 	DYNVAL+2
+0113   0000             IPTR 	= 	LIMIT+2
+0114   0000             SV 		= 	IPTR+1
+0115   0000             OLDSV 	= 	SV+1
+0116   0000             JPTR 	= 	OLDSV+1
+0117   0000             RPTR 	= 	JPTR+1
+0118   0000             BPTR 	= 	RPTR+1
+0119   0000             TV 		= 	BPTR+1
+0120   0000             OLDTV 	= 	TV+1
+0121   0000             CLASS 	= 	OLDTV+1
+0122   0000             WPTR 	= 	CLASS+1
+0123   0000             PPTR 	= 	WPTR+1
+0124   0000             XCNT 	= 	PPTR+1
+0125   0000             YCNT 	= 	XCNT+1
+0126   0000             XSAV 	= 	YCNT+1
+0127   0000             SUM 	= 	XSAV+2
+0128   0000             RANDOM 	= 	SUM+2
+0129   0000             PASFLG 	= 	RANDOM+1
+0130   0000             MOB 	= 	PASFLG+1
+0131   0000             EINDSP 	= 	MOB+1
+0132   0000             LAST 	= 	EINDSP+1
+0133   0000             SPTR 	= 	LAST+1
+0134   0000             TMP 	= 	SPTR+1
+0135   0000             EXTRA 	= 	TMP+1
+0136   0000             MVELD 	= 	EXTRA+1
+0137   0000             ALARM 	= 	MVELD+1
+0138   0000             AGRES 	= 	ALARM+1
+0139   0000             LINE 	= 	AGRES+1
+0140   0000             OMODE 	= 	LINE+1
+0141   0000             NR 		= 	OMODE+1
+0142   0000             PRISAV 	= 	NR+1
+0143   0000             MOVDIR 	= 	PRISAV+1
+0144   0000             KPOS 	= 	MOVDIR+1
+0145   0000             KFLG 	= 	KPOS+1
+0146   0000             TICKS 	= 	KFLG+1
+0147   0000             TNOD 	= 	TICKS+1
+0148   0000             DFLG 	= 	TNOD+1
+0149   0000             MOB2 	= 	DFLG+1
+0150   0000             VFLG 	= 	MOB2+1
+0151   0000             BONUS 	= 	VFLG+1
+0152   0000             OKFLG 	= 	BONUS+1
+0153   0000             PFLG 	= 	OKFLG+1
+0154   0000             KP1 	= 	PFLG+1
+0155   0000             KP2 	= 	KP1+1
+0156   0000             CODE 	= 	KP2+1
+0157   0000             SFLG 	= 	CODE+1
+0158   0000             SST 	= 	SFLG+1
+0159   0000             DREIG 	= 	SST+1
+0160   0000             S2FLG 	= 	DREIG+1
+0161   0000             BDT 	= 	S2FLG+1
+0162   0000             DEKCNT 	= 	BDT+2
+0163   0000             DEKFLG 	= 	DEKCNT+2
+0164   0000             SDIF 	= 	DEKFLG+1
+0165   0000             PANIK 	= 	SDIF+1
+0166   0000             MFLG 	= 	PANIK+1
+0167   0000             IOSAVX	= 	MFLG+1		; FIX: I/O routines save X here, not in XSAV
+0168   0000             EZERO 	= 	IOSAVX+1
+0169   0000             ;
+0170   32C0             		.ORG $32C0
+0171   32C0             
+0172   32C0 00 03 0A 0F POSVAL	.BYTE 	0,   3, 10, 15, 15, 10, 3,  0
+0172   32C4 0F 0A 03 00
+0173   32C8 05 14 19 1C 		.BYTE 	5,  20, 25, 28, 28, 30, 20, 5
+0173   32CC 1C 1E 14 05
+0174   32D0 0A 1E 2A 2D 		.BYTE 	10, 30, 42, 45, 45, 42, 30, 10
+0174   32D4 2D 2A 1E 0A
+0175   32D8 0F 23 2D 32 		.BYTE 	15, 35, 45, 50, 50, 45, 35, 15
+0175   32DC 32 2D 23 0F
+0176   32E0 0F 23 2D 32 		.BYTE 	15, 35, 45, 50, 50, 45, 35, 15
+0176   32E4 32 2D 23 0F
+0177   32E8 0A 1E 2A 2D 		.BYTE 	10, 30, 42, 45, 45, 42, 30, 10
+0177   32EC 2D 2A 1E 0A
+0178   32F0 05 14 19 1C 		.BYTE 	5,  20, 25, 28, 28, 30, 20,  5
+0178   32F4 1C 1E 14 05
+0179   32F8 00 03 0A 0F 		.BYTE 	0,   3, 10, 15, 15, 10,  3,  0
+0179   32FC 0F 0A 03 00
+0180   3300             ;
+0181   3300             ;
+0182   3300             ; Main program
+0183   3300             ; Initializaton then goto command loop
+0184   3300             ; ERLP for input, also usable as warm start.
+0185   3300             ;
+0186   2000             	.ORG $2000
+0187   2000             ;
+0188   2000 20 21 2F    START	JSR 	INIT
+0189   2003 A2 FF       MAIN 	LDX 	#$FF
+0190   2005 9A          		TXS
+0191   2006 20 D6 2E    LOOP 	JSR 	WTYD
+0192   2009 A5 A2       		LDA  	SV
+0193   200B 85 A3       		STA  	OLDSV
+0194   200D A5 A7       		LDA  	TV
+0195   200F 85 A8       		STA  	OLDTV
+0196   2011 A5 A1       		LDA  	IPTR
+0197   2013 09 80       		ORA 	#$80 		; remove at speed chess
+0198   2015 85 A2       		STA  	SV
+0199   2017 A5 A6       		LDA  	BPTR
+0200   2019 09 80       		ORA 	#$80 		; remove at speed chess
+0201   201B 85 A7       		STA  	TV
+0202   201D A6 B4       		LDX  	MOB
+0203   201F A5 C7       		LDA  	MOB2
+0204   2021 85 B4       		STA  	MOB
+0205   2023 86 C7       		STX  	MOB2
+0206   2025 E6 BF       		INC  	NR
+0207   2027 20 FA 20    ERLP 	JSR 	INLEES
+0208   202A AE 44 17    		LDX 	T1CL 		; get random value of 
+0209   202D 86 B2       		STX  	RANDOM 		; low byte timer
+0210   202F 20 AE 2C    		JSR 	MTMOB
+0211   2032 20 DA 2C    		JSR 	KTEL
+0212   2035 A5 96       		LDA  	ZET
+0213   2037 30 03       		BMI 	M1A
+0214   2039 4C 09 21    		JMP M1
+0215   203C             ;
+0216   203C             ; Make our own move. Place chess marks, and check how much we are below.
+0217   203C             ; Number of chess pieces at every move as bonus 
+0218   203C             ; then check depth by giving MAXCOS a value
+0219   203C             ; MOB and MOB@ sitauation check
+0220   203C             ; LDG to think up a move and print the move
+0221   203C             ;
+0222   203C 20 1C 2E    M1A 	JSR 	WIS
+0223   203F 20 42 2A    		JSR 	EVAL
+0224   2042 A5 D8       		LDA  	SDIF
+0225   2044 0A          		ASL 	A
+0226   2045 18          		CLC	
+0227   2046 65 B1       		ADC  	SUM+1
+0228   2048 0A          		ASL 	A
+0229   2049 0A          		ASL 	A
+0230   204A 0A          		ASL 	A
+0231   204B 85 C9       		STA  	BONUS
+0232   204D A9 00       		LDA 	#0
+0233   204F 85 B5       		STA  	EINDSP
+0234   2051 85 C5       		STA  	TNOD
+0235   2053 A9 0A       SPEED 	LDA 	#(BUDGET&$FF)
+0236   2055 A6 B4       		LDX  	MOB
+0237   2057 E0 1A       		CPX 	#26
+0238   2059 B0 28       		BCS 	M5
+0239   205B E6 B5       		INC  	EINDSP
+0240   205D A4 C6       		LDY  	DFLG
+0241   205F D0 0E       		BNE 	M5C
+0242   2061 A8          		TAY
+0243   2062 C8          		INY
+0244   2063 8A          		TXA
+0245   2064 18          		CLC
+0246   2065 65 C7       		ADC  	MOB2
+0247   2067 C9 32       		CMP 	#50
+0248   2069 98          		TYA
+0249   206A B0 03       		BCS 	M5C
+0250   206C 18          		CLC
+0251   206D 69 02       		ADC 	#2
+0252   206F A4 CB       M5C 	LDY  	PFLG
+0253   2071 F0 04       		BEQ 	M5B
+0254   2073 A4 C3       		LDY  	KFLG
+0255   2075 D0 0C       		BNE 	M5
+0256   2077 E0 0B       M5B 	CPX 	#11
+0257   2079 90 06       		BCC 	M5A
+0258   207B A6 C7       		LDX  	MOB2
+0259   207D E0 0B       		CPX 	#11
+0260   207F B0 02       		BCS 	M5
+0261   2081 69 02       M5A 	ADC 	#2
+0262   2083 85 8D       M5 		STA  	MAXCOS
+0263   2085 78          		SEI
+0264   2086 A5 82       		LDA  	MTYD
+0265   2088 C5 80       		CMP  	ETYD
+0266   208A A5 83       		LDA  	MTYD+1
+0267   208C E5 81       		SBC  	ETYD+1
+0268   208E 58          		CLI
+0269   208F B0 0B       		BCS 	NTN
+0270   2091 A9 80       		LDA 	#$80
+0271   2093 85 C5       		STA  	TNOD
+0272   2095 A5 8D       		LDA  	MAXCOS
+0273   2097 38          		SEC
+0274   2098 E9 03       		SBC 	#3
+0275   209A 85 8D       		STA  	MAXCOS
+0276   209C A2 0E       NTN 	LDX 	#(DENK&$FF)
+0277   209E 86 94       		STX  	PROCES
+0278   20A0 A2 25       		LDX 	#(DENK/256)
+0279   20A2 86 95       		STX  	PROCES+1
+0280   20A4 AD BC 2F    		LDA 	PRIFLG 			; save AIM printer state
+0281   20A7 85 C0       		STA  	PRISAV
+0282   20A9 A9 00       		LDA 	#0
+0283   20AB 8D BC 2F    		STA 	PRIFLG 			; stop printer when thinking
+0284   20AE             #IFNDEF VT100
+0285   20AE 20 9B 2F    		JSR 	CRLF 			; new line
+0286   20B1             #ENDIF
+0287   20B1 20 DF 21    		JSR 	LDG
+0288   20B4 20 F3 2E    		JSR 	STATUS 			; print status info
+0289   20B7 A5 C0       		LDA  	PRISAV 			; restore printer state
+0290   20B9 8D BC 2F    		STA 	PRIFLG
+0291   20BC A6 9D       		LDX  	DYNVAL
+0292   20BE A4 9E       		LDY  	DYNVAL+1
+0293   20C0 A5 89       		LDA  	ZETTEN
+0294   20C2 D0 03       		BNE 	X0
+0295   20C4 4C 3C 21    		JMP 	EINDE
+0296   20C7 E0 00       X0 		CPX 	#(SCHAAK&$FF)
+0297   20C9 D0 07       		BNE 	X1
+0298   20CB C0 39       		CPY 	#(SCHAAK/256)
+0299   20CD D0 03       		BNE 	X1
+0300   20CF 4C 50 21    		JMP 	WIN
+0301   20D2 A5 96       X1 		LDA  	ZET
+0302   20D4 85 A1       		STA  	IPTR
+0303   20D6 A5 97       		LDA  	ZET+1
+0304   20D8 85 A6       		STA  	BPTR
+0305   20DA 85 B6       		STA  	LAST
+0306   20DC A5 98       		LDA  	ZET+2
+0307   20DE 85 90       		STA  	MODE
+0308   20E0 85 BE       		STA  	OMODE
+0309   20E2 20 A6 29    		JSR 	DOEZET
+0310   20E5             #IFNDEF VT100
+0311   20E5 20 9B 2F    		JSR 	CRLF 			; new line
+0312   20E8 A5 BF       		LDA  	NR
+0313   20EA 4A          		LSR 	A
+0314   20EB 20 B0 2F    		JSR 	NUMA 			; print number of move
+0315   20EE 20 AA 2F    		JSR 	BLANK 			; print space
+0316   20F1 20 8C 21    		JSR		PZET
+0317   20F4 20 AA 2F    		JSR 	BLANK 			; print space
+0318   20F7             #ENDIF
+0319   20F7 4C 06 20    BACK 	JMP 	LOOP
+0320   20FA             ;
+0321   20FA             ; Read a move from keyboard
+0322   20FA             ; If RETURN pressed then return $FF
+0323   20FA             ; else read move and place in ZET and ZET+1
+0324   20FA             ;
+0325   20FA             #IFDEF VT100
+0326   20FA~            INLEES	JMP	VTIN			; VT100: own input routine
+0327   20FA             #ELSE
+0328   20FA 20 8B 2F    INLEES 	JSR 	INALL 			; read first character
+0329   20FD C9 0D       		CMP 	#$0D
+0330   20FF D0 05       		BNE 	ILS1
+0331   2101 A9 FF       		LDA 	#$FF
+0332   2103 85 96       		STA  	ZET
+0333   2105 60          		RTS
+0334   2106             #ENDIF
+0335   2106 4C 54 21    ILS1 	JMP 	LZET
+0336   2109             ;
+0337   2109             ; Test of move entered is valid, check castling also
+0338   2109             ; by calling SCAN2, the move generator with ZTST as PROCES.
+0339   2109             ; then do the move
+0340   2109             ;
+0341   2109 A9 C5       M1 		LDA 	#(ZTST&$FF)
+0342   210B 85 94       		STA  	PROCES
+0343   210D A9 2C       		LDA 	#(ZTST/256)
+0344   210F 85 95       		STA  	PROCES+1
+0345   2111 A9 00       		LDA 	#0
+0346   2113 85 CA       		STA  	OKFLG
+0347   2115 85 B9       		STA  	EXTRA
+0348   2117 20 98 22    		JSR 	SCAN2
+0349   211A A5 CA       		LDA  	OKFLG
+0350   211C D0 03       		BNE 	REG
+0351   211E 4C 81 21    		JMP 	ERR
+0352   2121 A5 96       REG 	LDA  	ZET
+0353   2123 85 A1       		STA  	IPTR
+0354   2125 A5 97       		LDA  	ZET+1
+0355   2127 85 A6       		STA  	BPTR
+0356   2129 A5 98       		LDA  	ZET+2
+0357   212B 85 90       		STA  	MODE
+0358   212D 85 BE       		STA  	OMODE
+0359   212F             #IFNDEF VT100
+0360   212F 20 9B 2F    		JSR 	CRLF 			; new line
+0361   2132             #ENDIF
+0362   2132 20 A6 29    		JSR 	DOEZET
+0363   2135 A5 A6       		LDA  	BPTR
+0364   2137 85 B6       		STA  	LAST
+0365   2139 4C 06 20    		JMP 	LOOP
+0366   213C             ;
+0367   213C             ; End of chess game, determine checkmate or stalemate and print messsage
+0368   213C             ;
+0369   213C E0 00       EINDE 	CPX 	#(FMAT&$FF)
+0370   213E D0 08       		BNE 	M2
+0371   2140 C0 DD       		CPY 	#(FMAT/256)
+0372   2142 D0 04       		BNE 	M2
+0373   2144 A2 05       		LDX 	#MES4-MES1
+0374   2146 D0 02       		BNE 	M3
+0375   2148 A2 11       M2 		LDX 	#MES5-MES1
+0376   214A             #IFDEF VT100
+0377   214A~            M3		JMP	VTEND			; VT100: game over
+0378   214A             #ELSE
+0379   214A 20 7F 2D    M3 		JSR 	PRT
+0380   214D 4C 4F 1C    		JMP 	MONIT 		; return to monitor
+0381   2150             #ENDIF
+0382   2150 A2 1D       WIN 	LDX 	#MES6-MES1
+0383   2152 D0 F6       		BNE M3
+0384   2154             ;
+0385   2154             ; Read move, first character is already in A
+0386   2154             ;
+0387   2154 20 62 21    LZET 	JSR 	CK1
+0388   2157 85 96       		STA  	ZET
+0389   2159 20 5F 21    		JSR 	CHECK
+0390   215C 85 97       		STA  	ZET+1
+0391   215E 60          		RTS
+0392   215F 20 8B 2F    CHECK 	JSR 	INALL 		; read character of field
+0393   2162 38          CK1 	SEC
+0394   2163 E9 41       		SBC 	#'A'
+0395   2165 90 1A       		BCC 	ERR
+0396   2167 C9 08       		CMP 	#8
+0397   2169 B0 16       		BCS 	ERR
+0398   216B 85 B8       		STA  	TMP
+0399   216D 20 8B 2F    		JSR 	INALL 		; read number of field
+0400   2170 38          		SEC
+0401   2171 E9 31       		SBC 	#'1'
+0402   2173 90 0C       		BCC 	ERR
+0403   2175 C9 08       		CMP 	#8
+0404   2177 B0 08       		BCS 	ERR
+0405   2179 49 07       		EOR 	#7
+0406   217B 0A          		ASL	 	A
+0407   217C 0A          		ASL 	A
+0408   217D 0A          		ASL 	A
+0409   217E 05 B8       		ORA  	TMP
+0410   2180 60          		RTS
+0411   2181             #IFDEF VT100
+0412   2181~            ERR		JMP	VTERR			; VT100: move refused
+0413   2181             #ELSE
+0414   2181 A2 03       ERR 	LDX 	#MES3-MES1
+0415   2183 20 7F 2D    		JSR 	PRT
+0416   2186             #ENDIF
+0417   2186 A2 FF       		LDX 	#$FF
+0418   2188 9A          		TXS
+0419   2189 4C 27 20    		JMP 	ERLP
+0420   218C             ;
+0421   218C             ; Print the move
+0422   218C             ;
+0423   218C A5 96       PZET 	LDA  	ZET
+0424   218E 20 93 21    		JSR 	PVELD
+0425   2191 A5 97       		LDA  	ZET+1
+0426   2193 48          PVELD 	PHA
+0427   2194 29 07       		AND 	#7
+0428   2196 18          		CLC
+0429   2197 69 41       		ADC 	#'A'
+0430   2199 20 93 2F    		JSR 	OUTALL 		; print character of field
+0431   219C 68          		PLA
+0432   219D 4A          		LSR 	A
+0433   219E 4A          		LSR 	A
+0434   219F 4A          		LSR 	A
+0435   21A0 49 07       		EOR 	#7
+0436   21A2 18          		CLC
+0437   21A3 69 31       		ADC 	#'1'
+0438   21A5 4C 93 2F    		JMP 	OUTALL 		; print number of field
+0439   21A8             ;
+0440   21A8             ; check in case DEKFLG set if played move is ALARM piece
+0441   21A8             ; if not cancel to prevent thinking from this state 
+0442   21A8             ;
+0443   21A8 A5 D7       SCAN0 	LDA  	DEKFLG
+0444   21AA F0 33       		BEQ 	LDG
+0445   21AC A2 85       		LDX 	#(COMP&$FF)
+0446   21AE 86 94       		STX  	PROCES
+0447   21B0 A2 2D       		LDX 	#(COMP/256)
+0448   21B2 86 95       		STX  	PROCES+1
+0449   21B4 A4 BB       		LDY  	ALARM
+0450   21B6 A9 00       		LDA 	#0
+0451   21B8 91 D5       		STA 	(DEKCNT),Y
+0452   21BA 85 D7       		STA  	DEKFLG
+0453   21BC A6 A6       		LDX  	BPTR
+0454   21BE E8          		INX
+0455   21BF 8A          		TXA
+0456   21C0 CA          		DEX
+0457   21C1 29 3F       		AND 	#$3F
+0458   21C3 85 BA       		STA  	MVELD
+0459   21C5 20 E9 29    		JSR 	WISSEL
+0460   21C8 20 9A 22    		JSR 	NVELD
+0461   21CB 20 E9 29    		JSR 	WISSEL
+0462   21CE A2 0E       		LDX 	#(DENK&$FF)
+0463   21D0 86 94       		STX  	PROCES
+0464   21D2 A2 25       		LDX 	#(DENK/256)
+0465   21D4 86 95       		STX  	PROCES+1
+0466   21D6 A4 BB       		LDY  	ALARM
+0467   21D8 B1 D5       		LDA 	(DEKCNT),Y
+0468   21DA D0 03       		BNE 	LDG
+0469   21DC C6 D7       		DEC  	DEKFLG
+0470   21DE 60          		RTS
+0471   21DF             ;
+0472   21DF             ; Do a chess test to see if we can capture the king.
+0473   21DF             ; Call the move generator with STE1 as PROCES.
+0474   21DF             ; Also determine which piece to start moves in SST
+0475   21DF             ; Only do this if it worthwhile (there are still 3 budget points)
+0476   21DF             ;
+0477   21DF A5 D1       LDG 	LDA  	DREIG
+0478   21E1 85 D0       		STA 	 SST
+0479   21E3 A5 8B       		LDA  	COST
+0480   21E5 18          		CLC
+0481   21E6 69 03       		ADC 	#3
+0482   21E8 C5 8D       		CMP  	MAXCOS
+0483   21EA 90 0A       		BCC 	VLG
+0484   21EC A5 B9       		LDA  	EXTRA
+0485   21EE C9 C7       		CMP 	#(MSCHK/256)
+0486   21F0 F0 04       		BEQ 	VLG
+0487   21F2 A5 B3       		LDA  	PASFLG
+0488   21F4 30 2D       		BMI 	SCAN1
+0489   21F6 A9 16       VLG 	LDA 	#(STE1&$FF)
+0490   21F8 85 94       		STA  	PROCES
+0491   21FA A9 23       		LDA 	#(STE1/256)
+0492   21FC 85 95       		STA  	PROCES+1
+0493   21FE A0 3F       		LDY 	#63
+0494   2200 A9 00       DKLP 	LDA 	#0
+0495   2202 91 D5       		STA 	(DEKCNT),Y
+0496   2204 B9 00 00    		LDA 	BORD,Y
+0497   2207 29 BF       		AND 	#$BF
+0498   2209 99 00 00    		STA 	BORD,Y
+0499   220C 88          		DEY
+0500   220D 10 F1       		BPL 	DKLP
+0501   220F 20 88 22    		JSR 	SCAN
+0502   2212 A9 0E       		LDA 	#(DENK&$FF)
+0503   2214 85 94       		STA  	PROCES
+0504   2216 A9 25       		LDA 	#(DENK/256)
+0505   2218 85 95       		STA  	PROCES+1
+0506   221A A6 9A       		LDX  	MAXVAL+1
+0507   221C E0 39       		CPX 	#(SCHAAK/256)
+0508   221E D0 03       		BNE 	SCAN1
+0509   2220 4C EE 22    		JMP 	CUTOFF
+0510   2223             ;
+0511   2223             ; Perform a pre analysis to see if the latest move of the opponent
+0512   2223             ; attacks something, by calling the move generetor after changings sides
+0513   2223             ; with KIJK as PROCES
+0514   2223             ;
+0515   2223 A2 00       SCAN1 	LDX 	#0
+0516   2225 86 B9       		STX 	EXTRA
+0517   2227 86 DA       		STX  	MFLG
+0518   2229 CA          		DEX
+0519   222A 86 BB       		STX  	ALARM
+0520   222C A5 CF       		LDA  	SFLG
+0521   222E F0 07       		BEQ 	SZ
+0522   2230 A6 B3       		LDX  	PASFLG
+0523   2232 E8          		INX
+0524   2233 30 53       		BMI 	SCAN
+0525   2235 10 04       		BPL 	SZET
+0526   2237 A5 B3       SZ 		LDA  	PASFLG
+0527   2239 30 4D       		BMI 	SCAN
+0528   223B A5 8E       SZET 	LDA  	STUK
+0529   223D 29 07       		AND 	#7
+0530   223F C9 06       		CMP 	#6
+0531   2241 F0 0D       		BEQ 	MD0
+0532   2243 C9 03       		CMP 	#3
+0533   2245 90 09       		BCC 	MD0
+0534   2247 A6 A4       		LDX  	JPTR
+0535   2249 BD 90 33    		LDA 	GRP,X
+0536   224C A6 8F       		LDX  	TOSTUK
+0537   224E F0 02       		BEQ 	MD1
+0538   2250 A9 05       MD0 	LDA 	#5
+0539   2252 85 C1       MD1 	STA  	MOVDIR
+0540   2254 A2 88       		LDX 	#(KIJK&$FF)
+0541   2256 86 94       		STX  	PROCES
+0542   2258 A2 2D       		LDX 	#(KIJK/256)
+0543   225A 86 95       		STX  	PROCES+1
+0544   225C 20 E9 29    		JSR 	WISSEL
+0545   225F A6 A7       		LDX  	TV
+0546   2261 E8          		INX
+0547   2262 8A          		TXA
+0548   2263 29 3F       		AND 	#$3F
+0549   2265 85 BA       		STA  	MVELD
+0550   2267 20 98 22    		JSR 	SCAN2
+0551   226A 20 E9 29    		JSR 	WISSEL
+0552   226D A2 0E       		LDX 	#(DENK&$FF)
+0553   226F 86 94       		STX  	PROCES
+0554   2271 A2 25       		LDX 	#(DENK/256)
+0555   2273 86 95       		STX  	PROCES+1
+0556   2275 A5 DA       		LDA  	MFLG
+0557   2277 F0 0A       		BEQ 	PFP1
+0558   2279 A9 00       		LDA 	#0
+0559   227B A6 B9       		LDX  	EXTRA
+0560   227D E0 39       		CPX 	#(SCHAAK/256)
+0561   227F F0 02       		BEQ 	PFP1
+0562   2281 A9 F0       		LDA 	#$F0
+0563   2283 38          PFP1 	SEC
+0564   2284 E5 B9       		SBC  	EXTRA
+0565   2286 85 B9       		STA  	EXTRA
+0566   2288 A2 00       SCAN 	LDX 	#(MSCHK&$FF)
+0567   228A 86 99       		STX  	MAXVAL
+0568   228C A2 C7       		LDX 	#(MSCHK/256)
+0569   228E 86 9A       		STX  	MAXVAL+1
+0570   2290 A6 D0       		LDX  	SST
+0571   2292 86 BA       		STX  	MVELD
+0572   2294 A2 00       SCAN3 	LDX 	#0
+0573   2296 86 89       		STX  	ZETTEN
+0574   2298             ;
+0575   2298             ; MOVE generator
+0576   2298             ; generate all moves for the player on set. 
+0577   2298             ; For every Move foud put rouine pointed at by PROCES on.
+0578   2298             ; Start searching the baord for own pieces, start at MVELD
+0579   2298             ; if not moves foudn check if MATE or STALE
+0580   2298             ;
+0581   2298 A6 BA       SCAN2 	LDX  	MVELD
+0582   229A B5 00       NVELD 	LDA 	 BORD,X
+0583   229C F0 0B       		BEQ 	NOSTUK
+0584   229E 85 8E       		STA  	STUK
+0585   22A0 29 08       		AND 	#8
+0586   22A2 C5 88       		CMP  	KLEUR
+0587   22A4 D0 03       		BNE 	NOSTUK
+0588   22A6 4C 56 23    		JMP 	MIJNST
+0589   22A9 E8          NOSTUK 	INX
+0590   22AA 8A          		TXA
+0591   22AB 29 3F       		AND 	#$3F
+0592   22AD AA          		TAX
+0593   22AE E4 BA       		CPX  	MVELD
+0594   22B0 D0 E8       		BNE 	NVELD
+0595   22B2 A5 89       		LDA  	ZETTEN
+0596   22B4 D0 38       		BNE 	CUTOFF
+0597   22B6 E6 89       		INC  	ZETTEN
+0598   22B8 A2 24       		LDX 	#(STEST&$FF)
+0599   22BA 86 94       		STX  	PROCES
+0600   22BC A2 23       		LDX 	#(STEST/256)
+0601   22BE 86 95       		STX  	PROCES+1
+0602   22C0 20 E9 29    		JSR 	WISSEL
+0603   22C3 20 98 22    		JSR 	SCAN2
+0604   22C6 20 E9 29    		JSR 	WISSEL
+0605   22C9 A2 0E       		LDX 	#(DENK&$FF)
+0606   22CB 86 94       		STX  	PROCES
+0607   22CD A2 25       		LDX 	#(DENK/256)
+0608   22CF 86 95       		STX  	PROCES+1
+0609   22D1 A2 00       		LDX 	#0
+0610   22D3 86 89       		STX  	ZETTEN
+0611   22D5 A6 9D       		LDX  	DYNVAL
+0612   22D7 A4 9E       		LDY  	DYNVAL+1
+0613   22D9 E0 00       		CPX 	#(SCHAAK&$FF)
+0614   22DB D0 0B       		BNE 	PAT
+0615   22DD C0 39       		CPY 	#(SCHAAK/256)
+0616   22DF D0 07       		BNE 	PAT
+0617   22E1 A2 00       		LDX 	#(MAT&$FF)
+0618   22E3 A0 D8       		LDY 	#(MAT/256)
+0619   22E5 4C F2 22    		JMP 	RET
+0620   22E8 20 42 2A    PAT 	JSR 	EVAL
+0621   22EB 4C F2 22    		JMP 	RET
+0622   22EE             ;
+0623   22EE             ; Finished, the value of the play is in MAXVAL 
+0624   22EE             ; if negative, we give a bonus for delayed loss
+0625   22EE             ;
+0626   22EE A6 99       CUTOFF 	LDX  	MAXVAL
+0627   22F0 A4 9A       		LDY  	MAXVAL+1
+0628   22F2 86 9D       RET 	STX  	DYNVAL
+0629   22F4 84 9E       		STY  	DYNVAL+1
+0630   22F6 24 9E       		BIT  	DYNVAL+1
+0631   22F8 10 1B       		BPL 	STS2
+0632   22FA 98          		TYA
+0633   22FB 4A          		LSR 	A
+0634   22FC 66 9D       		ROR  	DYNVAL
+0635   22FE 4A          		LSR 	A
+0636   22FF 66 9D       		ROR  	DYNVAL
+0637   2301 4A          		LSR 	A
+0638   2302 66 9D       		ROR  	DYNVAL
+0639   2304 09 E0       		ORA 	#$E0
+0640   2306 A8          		TAY
+0641   2307 8A          		TXA
+0642   2308 38          		SEC
+0643   2309 E5 9D       		SBC  	DYNVAL
+0644   230B 85 9D       		STA  	DYNVAL
+0645   230D A5 9E       		LDA  	DYNVAL+1
+0646   230F 84 9E       		STY  	DYNVAL+1
+0647   2311 E5 9E       		SBC  	DYNVAL+1
+0648   2313 85 9E       		STA  	DYNVAL+1
+0649   2315 60          STS2 	RTS
+0650   2316             ;
+0651   2316             ; See if we can capture the king. 
+0652   2316             ; Also check if we can capture the last played piece, noted in SST 
+0653   2316             ;
+0654   2316 E6 89       STE1 	INC  	ZETTEN
+0655   2318 A5 A7       		LDA  	TV
+0656   231A 29 3F       		AND 	#$3F
+0657   231C C5 A6       		CMP  	BPTR
+0658   231E D0 04       		BNE 	STEST
+0659   2320 A5 A1       		LDA  	IPTR
+0660   2322 85 D0       		STA  	SST
+0661   2324 A5 8F       STEST 	LDA  	TOSTUK
+0662   2326 29 07       		AND 	#7
+0663   2328 C9 06       		CMP 	#6
+0664   232A D0 03       		BNE 	STS1
+0665   232C 4C 28 25    		JMP 	BAD
+0666   232F 60          STS1 	RTS
+0667   2330             ;
+0668   2330             ; Strings
+0669   2330             ;
+0670   2330 0D 0A 00    MES1	.BYTE 	$0D, $0A, $0
+0671   2333 3F 00       MES3 	.BYTE 	'?',0
+0672   2335 20 49 4B 20 MES4 	.TEXT 	" IK STA MAT"
+0672   2339 53 54 41 20
+0672   233D 4D 41 54
+0673   2340 00          		.BYTE	0
+0674   2341 20 49 4B 20 MES5 	.TEXT	" IK STA PAT"
+0674   2345 53 54 41 20
+0674   2349 50 41 54
+0675   234C 00          		.BYTE	0
+0676   234D 20 49 4B 20 MES6 	.TEXT	" IK WIN!"
+0676   2351 57 49 4E 21
+0677   2355 00          		.BYTE	0
+0678   2356             ;
+0679   2356             ; Found a piece, check which direction to move in RANGE table
+0680   2356             ;
+0681   2356 A5 8E       MIJNST 	LDA  	STUK
+0682   2358 29 07       		AND 	#7
+0683   235A 0A          		ASL 	A
+0684   235B 0A          		ASL 	A
+0685   235C 0A          		ASL 	A
+0686   235D 0A          		ASL 	A
+0687   235E 18          		CLC
+0688   235F 69 0F       		ADC 	#$0F
+0689   2361 85 A5       		STA  	RPTR
+0690   2363 A9 0F       		LDA 	#$0F
+0691   2365 85 A4       		STA  	JPTR
+0692   2367 86 A1       		STX  	IPTR
+0693   2369 A6 A5       NDIR 	LDX  	RPTR
+0694   236B BD 00 33    		LDA 	RANGE,X
+0695   236E F0 0A       		BEQ 	BREAK
+0696   2370 10 13       		BPL 	VALDIR
+0697   2372 49 FF       		EOR 	#$FF
+0698   2374 85 A5       		STA  	RPTR
+0699   2376 29 0F       		AND 	#$0F
+0700   2378 85 A4       		STA  	JPTR
+0701   237A C6 A5       BREAK 	DEC  	RPTR
+0702   237C C6 A4       		DEC  	JPTR
+0703   237E 10 E9       		BPL 	NDIR
+0704   2380 A6 A1       		LDX  	IPTR
+0705   2382 4C A9 22    		JMP 	NOSTUK
+0706   2385             ;
+0707   2385             ; A direction for the ove has been found. Follow that direction
+0708   2385             ; KCNT hsows how much we can go, BPTR the target field
+0709   2385             ; The move is also classified.
+0710   2385             ; VFLG BUSINESS is to prevent two free Queen moves.
+0711   2385             ;
+0712   2385 85 90       VALDIR 	STA		MODE
+0713   2387 29 0F       		AND 	#$0F
+0714   2389 85 91       		STA  	KCNT
+0715   238B A5 C8       		LDA  	VFLG
+0716   238D C5 8A       		CMP  	DEPTH
+0717   238F 90 04       		BCC 	NL3
+0718   2391 A9 00       		LDA 	#0
+0719   2393 85 C8       		STA  	VFLG
+0720   2395 A4 A1       NL3 	LDY  	IPTR
+0721   2397 C4 A8       		CPY  	OLDTV
+0722   2399 D0 15       		BNE 	L1
+0723   239B A5 8E       		LDA  	STUK
+0724   239D 29 07       		AND 	#7
+0725   239F C9 05       		CMP 	#5
+0726   23A1 D0 08       		BNE 	NL1
+0727   23A3 A5 C8       		LDA  	VFLG
+0728   23A5 D0 09       		BNE 	L1
+0729   23A7 A5 8A       		LDA  	DEPTH
+0730   23A9 85 C8       		STA  	VFLG
+0731   23AB A9 02       NL1 	LDA 	#2
+0732   23AD 4C B2 23    		JMP 	NL2
+0733   23B0 A9 00       L1 		LDA 	#0
+0734   23B2 85 A9       NL2 	STA  	CLASS
+0735   23B4 98          		TYA
+0736   23B5 29 07       		AND 	#7
+0737   23B7 85 92       		STA  	TOX
+0738   23B9 45 A1       		EOR  	IPTR
+0739   23BB 85 93       		STA  	TOY
+0740   23BD             ;
+0741   23BD             ; Generate next field of line, and check if a piece there on the baord. 
+0742   23BD             ; If the piece is from the opponent the move is legal.
+0743   23BD             ;
+0744   23BD A6 A4       NZET 	LDX  	JPTR
+0745   23BF A5 92       		LDA  	TOX
+0746   23C1 18          		CLC
+0747   23C2 7D 70 33    		ADC 	XDIR,X
+0748   23C5 85 92       		STA		TOX
+0749   23C7 29 F8        		AND 	#$F8
+0750   23C9 D0 AF        		BNE 	BREAK
+0751   23CB A5 93        		LDA 	TOY
+0752   23CD 18           		CLC 	
+0753   23CE 7D 80 33     		ADC 	YDIR,X
+0754   23D1 85 93        		STA 	TOY
+0755   23D3 29 C7        		AND 	#$C7
+0756   23D5 D0 A3        		BNE 	BREAK
+0757   23D7 A5 92        		LDA 	TOX
+0758   23D9 05 93        		ORA 	TOY
+0759   23DB 85 A6        		STA 	BPTR
+0760   23DD AA           		TAX 	
+0761   23DE B5 00        		LDA 	BORD,X
+0762   23E0 85 8F        		STA 	TOSTUK
+0763   23E2 A6 94        		LDX 	PROCES
+0764   23E4 E0 0E        		CPX 	#(DENK&$FF)
+0765   23E6 F0 73        		BEQ 	L4D
+0766   23E8 E0 C5        		CPX 	#(ZTST&$FF)
+0767   23EA F0 6F        		BEQ 	L4D
+0768   23EC A5 90        		LDA 	MODE
+0769   23EE 29 10        		AND 	#$10
+0770   23F0 D0 69        		BNE 	L4D
+0771   23F2 A0 01        		LDY 	#1
+0772   23F4 A5 8E        		LDA 	STUK
+0773   23F6 29 07        		AND 	#7
+0774   23F8 C9 02        		CMP 	#2
+0775   23FA B0 1A        		BCS 	L4G
+0776   23FC A6 A6        		LDX 	BPTR
+0777   23FE B5 00        		LDA 	BORD,X
+0778   2400 F0 14        		BEQ 	L4G
+0779   2402 48           		PHA 	
+0780   2403 09 40        		ORA 	#$40
+0781   2405 95 00        		STA 	BORD,X
+0782   2407 68           		PLA 	
+0783   2408 29 40        		AND 	#$40
+0784   240A D0 08        		BNE 	L4H
+0785   240C A5 8F        		LDA 	TOSTUK
+0786   240E 29 07        		AND 	#7
+0787   2410 C9 02        		CMP 	#2
+0788   2412 B0 02        		BCS 	L4G
+0789   2414 A0 03       L4H 	LDY 	#3
+0790   2416 84 B8       L4G 	STY 	TMP
+0791   2418 A6 94        		LDX 	PROCES
+0792   241A A4 A6        		LDY 	BPTR
+0793   241C B1 D5        		LDA 	(DEKCNT),Y
+0794   241E E0 88        		CPX 	#(KIJK&$FF)
+0795   2420 D0 06        		BNE 	L4E
+0796   2422 18           		CLC 	
+0797   2423 65 B8        		ADC 	TMP
+0798   2425 4C 2B 24     		JMP 	L4F
+0799   2428 38          L4E 	SEC 	
+0800   2429 E5 B8        		SBC 	TMP
+0801   242B 91 D5       L4F 	STA 	(DEKCNT),Y
+0802   242D A5 8F        		LDA 	TOSTUK
+0803   242F 29 08        		AND 	#8
+0804   2431 C5 88        		CMP 	KLEUR
+0805   2433 D0 26        		BNE 	L4D
+0806   2435 45 8F        		EOR 	TOSTUK
+0807   2437 0A           		ASL 	A
+0808   2438 0A           		ASL 	A
+0809   2439 0A           		ASL 	A
+0810   243A 0A           		ASL 	A
+0811   243B C9 60        		CMP 	#$60
+0812   243D F0 1C        		BEQ 	L4D
+0813   243F 18           		CLC 	
+0814   2440 65 A4        		ADC 	JPTR
+0815   2442 AA           		TAX 	
+0816   2443 BD 00 33     		LDA 	RANGE,X
+0817   2446 F0 13        		BEQ 	L4D
+0818   2448 30 11        		BMI 	L4D
+0819   244A C6 91        		DEC 	KCNT
+0820   244C F0 22        		BEQ 	LBR
+0821   244E 85 90        		STA 	MODE
+0822   2450 29 0F        		AND 	#$0F
+0823   2452 C5 91        		CMP 	KCNT
+0824   2454 B0 02        		BCS 	JNZ
+0825   2456 85 91        		STA 	KCNT
+0826   2458 4C BD 23    JNZ 	JMP 	NZET
+0827   245B A4 A9       L4D 	LDY 	CLASS
+0828   245D A5 8F        		LDA 	TOSTUK
+0829   245F D0 09        		BNE 	L5A
+0830   2461 A9 20        		LDA 	#$20
+0831   2463 24 90        		BIT 	MODE
+0832   2465 F0 13        		BEQ 	L4C
+0833   2467 4C E3 24     		JMP 	GEP
+0834   246A 29 08       L5A 	AND 	#8
+0835   246C C5 88        		CMP 	KLEUR
+0836   246E D0 03        		BNE 	L4A
+0837   2470 4C 7A 23    LBR 	JMP 	BREAK
+0838   2473 C8          L4A 	INY 	
+0839   2474 A9 10        		LDA 	#$10
+0840   2476 24 90        		BIT 	MODE
+0841   2478 D0 F6        		BNE 	LBR
+0842   247A 98          L4C 	TYA 	
+0843   247B A4 A6        		LDY 	BPTR
+0844   247D C4 A2       L5 		CPY 	SV
+0845   247F D0 02        		BNE 	L2
+0846   2481 09 04        		ORA 	#4
+0847   2483 C4 A3       L2 		CPY 	OLDSV
+0848   2485 D0 02        		BNE 	L3
+0849   2487 09 08        		ORA 	#8
+0850   2489 C4 A7       L3 		CPY 	TV
+0851   248B D0 02        		BNE 	L4B
+0852   248D 09 10        		ORA 	#$10
+0853   248F 85 A9       L4B 	STA 	CLASS
+0854   2491              		    	
+0855   2491             ;
+0856   2491             ; We found a Move.Mow call proces with what to perform the move.
+0857   2491             ; if we capture then continue. 
+0858   2491             ; if the piece is at the end of its reach (KCNT) we stop.
+0859   2491             ; Exceptiosn for pawns at row 2, castling ..
+0860   2491             ;
+0861   2491 20 0B 25    		JSR		INDIR
+0862   2494 A5 A9        		LDA 	CLASS
+0863   2496 4A           		LSR 	A
+0864   2497 B0 1D        		BCS 	L7
+0865   2499 C6 91        		DEC 	KCNT
+0866   249B D0 0E        		BNE 	NZ
+0867   249D E6 91        		INC 	KCNT
+0868   249F A5 A5        		LDA 	RPTR
+0869   24A1 A4 93        		LDY 	TOY
+0870   24A3 C9 03        		CMP 	#3
+0871   24A5 D0 07        		BNE 	L6
+0872   24A7 C0 28        		CPY 	#$28
+0873   24A9 D0 0B        		BNE 	L7
+0874   24AB 4C BD 23    NZ 		JMP 	NZET
+0875   24AE C9 11       L6 		CMP 	#$11
+0876   24B0 D0 07        		BNE 	L7A
+0877   24B2 C0 10        		CPY 	#$10
+0878   24B4 F0 F5        		BEQ 	NZ
+0879   24B6 4C 7A 23    L7		JMP 	BREAK
+0880   24B9 A5 90       L7A 	LDA 	MODE
+0881   24BB 29 40        		AND 	#$40
+0882   24BD F0 F7        		BEQ 	L7
+0883   24BF A5 8E        		LDA 	STUK
+0884   24C1 10 F3        		BPL 	L7
+0885   24C3 A5 B9        		LDA 	EXTRA
+0886   24C5 C9 C7        		CMP 	#(MSCHK/256)
+0887   24C7 F0 ED        		BEQ 	L7
+0888   24C9 20 2D 2A     		JSR 	HOEK
+0889   24CC B5 00        		LDA 	BORD,X
+0890   24CE 10 E6        		BPL 	L7
+0891   24D0 8A           		TXA 	
+0892   24D1 49 01        		EOR 	#1
+0893   24D3 AA           		TAX 	
+0894   24D4 B5 00        		LDA 	BORD,X
+0895   24D6 D0 DE        		BNE 	L7
+0896   24D8 A5 90        		LDA 	MODE
+0897   24DA 29 BF        		AND 	#$BF
+0898   24DC 09 90        		ORA 	#$90
+0899   24DE 85 90        		STA 	MODE
+0900   24E0 4C BD 23     		JMP 	NZET
+0901   24E3 C8          GEP 	INY 	
+0902   24E4 A5 A7        		LDA 	TV
+0903   24E6 29 7F        		AND 	#$7F
+0904   24E8 AA           		TAX 	
+0905   24E9 B5 00        		LDA 	BORD,X
+0906   24EB 45 8E        		EOR 	STUK
+0907   24ED C9 09        		CMP 	#9
+0908   24EF D0 C5        		BNE 	L7
+0909   24F1 A5 A2        		LDA 	SV
+0910   24F3 18           		CLC 	
+0911   24F4 65 A7        		ADC 	TV
+0912   24F6 4A           		LSR 	A
+0913   24F7 AA           		TAX 	
+0914   24F8 45 A2        		EOR 	SV
+0915   24FA 29 07        		AND 	#7
+0916   24FC D0 B8        		BNE 	L7
+0917   24FE E4 A6        		CPX 	BPTR
+0918   2500 D0 B4        		BNE 	L7
+0919   2502 A5 90        		LDA 	MODE
+0920   2504 09 88        		ORA 	#$88
+0921   2506 85 90        		STA 	MODE
+0922   2508 4C 7A 24     		JMP 	L4C
+0923   250B 6C 94 00    INDIR 	JMP		(PROCES) 	
+0924   250E             ;
+0925   250E             ; This is where the actual thinking is done. 
+0926   250E             ; First illegal castlings are intercepted
+0927   250E             ; If repeat of moves is detected we check the costs.
+0928   250E             ; If not the move is given EXTRA.
+0929   250E             ;
+0930   250E A5 8F       DENK 	LDA 	TOSTUK
+0931   2510 29 07       		AND 	#7
+0932   2512 C9 06       		CMP 	#6
+0933   2514 F0 12       		BEQ 	BAD
+0934   2516 A5 BE       		LDA 	OMODE
+0935   2518 29 88       		AND 	#$88
+0936   251A C9 80       		CMP 	#$80
+0937   251C D0 15       		BNE 	GOOD
+0938   251E A5 A2       		LDA 	SV
+0939   2520 18          		CLC	
+0940   2521 65 A7       		ADC 	TV
+0941   2523 4A          		LSR 	A
+0942   2524 C5 A6       		CMP 	BPTR
+0943   2526 D0 0B       		BNE 	GOOD
+0944   2528 A2 00       BAD 	LDX 	#(SCHAAK&$FF)
+0945   252A A0 39       		LDY 	#(SCHAAK/256)	
+0946   252C 86 99       		STX 	MAXVAL	
+0947   252E 84 9A       		STY 	 MAXVAL+1	
+0948   2530 4C 35 28    		JMP 	L12
+0949   2533 A5 A3       GOOD 	LDA 	OLDSV
+0950   2535 29 3F       		AND 	#$3F
+0951   2537 C5 A6       		CMP 	BPTR
+0952   2539 D0 25       		BNE 	PROC
+0953   253B A5 A8       		LDA 	OLDTV
+0954   253D 29 3F       		AND 	#$3F
+0955   253F C5 A1       		CMP 	IPTR
+0956   2541 D0 1D       		BNE 	PROC
+0957   2543 BA          		TSX	
+0958   2544 BD 05 01    		LDA 	SAVT,X
+0959   2547 29 3F       		AND 	#$3F
+0960   2549 C5 A2       		CMP 	SV
+0961   254B D0 13       		BNE 	PROC
+0962   254D BD 06 01    		LDA 	SAVS,X
+0963   2550 29 3F       		AND 	#$3F
+0964   2552 C5 A7       		CMP 	TV
+0965   2554 D0 0A       		BNE 	PROC
+0966   2556 20 42 2A    		JSR 	EVAL
+0967   2559 86 9B       L9A 	STX 	STAVAL
+0968   255B 84 9C       		STY 	STAVAL+1
+0969   255D 4C EA 27    		JMP 	L8A
+0970   2560             ;
+0971   2560             ; Determine if we wanto do the move
+0972   2560             ; Costs must be lower than maxcos
+0973   2560             ;
+0974   2560 A5 8A       PROC 	LDA 	DEPTH
+0975   2562 D0 03       		BNE 	L8B
+0976   2564 20 F3 2E    		JSR 	STATUS 			; PRINT STATUS INFO
+0977   2567 A9 00       L8B 	LDA 	#0
+0978   2569 85 D2       		STA 	S2FLG
+0979   256B 85 CF       		STA 	SFLG
+0980   256D 85 D7       		STA 	DEKFLG
+0981   256F A6 8A       		LDX 	DEPTH
+0982   2571 E4 D9       		CPX 	PANIK
+0983   2573 B0 02       		BCS 	L8C
+0984   2575 85 D9       		STA 	PANIK
+0985   2577 A5 B9       L8C 	LDA 	EXTRA
+0986   2579 C9 C7       		CMP 	#(MSCHK/256)
+0987   257B D0 03       		BNE 	L903
+0988   257D 4C 33 26    		JMP 	L9H
+0989   2580 A5 8E       L903 	LDA 	STUK
+0990   2582 20 8C 2A    		JSR 	PTB
+0991   2585 D0 1F       		BNE 	L901
+0992   2587 A4 93       		LDY 	TOY
+0993   2589 C0 08       		CPY 	#8
+0994   258B F0 04       		BEQ 	L902
+0995   258D C0 30       		CPY 	#$30
+0996   258F D0 15       		BNE 	L901
+0997   2591 A6 D9       L902 	LDX 	PANIK
+0998   2593 D0 11       		BNE 	L901
+0999   2595 A6 8A       		LDX 	DEPTH
+1000   2597 E8          		INX	
+1001   2598 86 D9       		STX 	PANIK
+1002   259A A5 8E       		LDA 	STUK
+1003   259C 09 10       		ORA 	#$10
+1004   259E A4 A1       		LDY 	IPTR
+1005   25A0 99 00 00    		STA 	BORD,Y
+1006   25A3 4C C1 27    		JMP 	L9M
+1007   25A6 AA          L901 	TAX	
+1008   25A7 BD E8 33    		LDA 	SCOD,X
+1009   25AA A6 A6       		LDX 	BPTR
+1010   25AC 35 40       		AND 	MARK,X
+1011   25AE F0 5E       		BEQ 	L9I
+1012   25B0 A6 A7       		LDX 	TV
+1013   25B2 B5 00       		LDA 	BORD,X
+1014   25B4 29 07       		AND 	#7
+1015   25B6 C9 06       		CMP 	#6
+1016   25B8 D0 06       		BNE 	WS2
+1017   25BA A5 B5       		LDA 	EINDSP
+1018   25BC D0 02       		BNE 	WS2
+1019   25BE E6 D2       WS1 	INC 	S2FLG
+1020   25C0 A6 B3       WS2 	LDX 	PASFLG
+1021   25C2 E8          		INX	
+1022   25C3 30 49       		BMI 	L9I
+1023   25C5 E6 CF       		INC 	SFLG
+1024   25C7 A5 8E       		LDA 	STUK
+1025   25C9 29 07       		AND 	#7
+1026   25CB C9 02       		CMP 	#2
+1027   25CD F0 21       		BEQ 	WS3
+1028   25CF A5 B5       		LDA 	EINDSP
+1029   25D1 F0 1D       		BEQ 	WS3
+1030   25D3 BA          		TSX	
+1031   25D4 BD 14 01    		LDA 	$114,X
+1032   25D7 C9 C7       		CMP 	#(MSCHK/256)
+1033   25D9 D0 33       		BNE 	L9I
+1034   25DB BD 16 01    		LDA 	$116,X
+1035   25DE C5 A1       		CMP 	IPTR
+1036   25E0 D0 0E       		BNE 	WS3
+1037   25E2 A4 A4       		LDY 	JPTR
+1038   25E4 B9 70 33    		LDA 	XDIR,Y
+1039   25E7 18          		CLC	
+1040   25E8 79 80 33    		ADC 	YDIR,Y
+1041   25EB DD 17 01    		CMP 	$117,X
+1042   25EE D0 1E       		BNE 	L9I
+1043   25F0 A4 A6       WS3 	LDY 	BPTR
+1044   25F2 A6 B3       		LDX 	PASFLG
+1045   25F4 10 0C       		BPL 	WS4
+1046   25F6 B1 D5       		LDA 	(DEKCNT),Y
+1047   25F8 C9 FF       		CMP 	#$FF
+1048   25FA D0 06       		BNE 	WS4
+1049   25FC A6 A6       		LDX 	BPTR
+1050   25FE E4 A2       		CPX 	SV
+1051   2600 F0 0C       		BEQ 	L9I
+1052   2602 B1 D5       WS4 	LDA 	(DEKCNT),Y
+1053   2604 10 08       		BPL 	L9I
+1054   2606 A5 A9       WSK 	LDA 	CLASS
+1055   2608 09 01       		ORA 	#1
+1056   260A AA          		TAX	
+1057   260B 4C 10 26    		JMP 	L9I1
+1058   260E A6 A9       L9I 	LDX 	CLASS
+1059   2610 A5 8B       L9I1 	LDA 	COST
+1060   2612 18          		CLC	
+1061   2613 7D A0 33    		ADC 	PRICE,X
+1062   2616 C5 8D       		CMP 	MAXCOS
+1063   2618 B0 03       		BCS 	L9P
+1064   261A 4C C3 27    		JMP 	L9
+1065   261D A5 B9       L9P 	LDA 	EXTRA
+1066   261F C9 C7       		CMP 	#(MSCHK/256)
+1067   2621 D0 08       		BNE 	L9J1
+1068   2623 A6 B3       		LDX 	PASFLG
+1069   2625 E8          		INX	
+1070   2626 10 2B       		BPL 	L9J
+1071   2628 4C 34 28    		JMP 	L8
+1072   262B A6 B3       L9J1 	LDX 	PASFLG
+1073   262D 30 45       		BMI 	L9N8
+1074   262F C9 F1       		CMP 	#$F1
+1075   2631 30 1A       		BMI 	L9E
+1076   2633             ;
+1077   2633             ; The mov is too expensive, pasflg indicates first time
+1078   2633             ; check alarm and do the move if this move fights this
+1079   2633             ;
+1080   2633 A5 BB       L9H 	LDA 	ALARM
+1081   2635 30 3D       		BMI 	L9N8
+1082   2637 C5 A1       		CMP 	IPTR
+1083   2639 F0 12       		BEQ 	L9E
+1084   263B A5 BC       		LDA 	AGRES
+1085   263D 29 3F       		AND 	#$3F
+1086   263F C5 A6       LLP 	CMP 	BPTR
+1087   2641 F0 0A       		BEQ 	L9E
+1088   2643 18          		CLC	
+1089   2644 65 BD       		ADC 	LINE
+1090   2646 C5 BB       		CMP 	ALARM
+1091   2648 D0 F5       		BNE 	LLP
+1092   264A 4C 6B 26    		JMP 	L9C
+1093   264D A5 B9       L9E 	LDA 	EXTRA
+1094   264F C9 C7       		CMP 	#(MSCHK/256)
+1095   2651 F0 BB       		BEQ 	L9I
+1096   2653 C6 B3       L9J 	DEC 	 PASFLG
+1097   2655 20 95 2A    		JSR 	STAT
+1098   2658 A5 8B       		LDA 	COST
+1099   265A 20 45 28    		JSR 	DYNAM
+1100   265D E6 B3       		INC 	PASFLG
+1101   265F A5 D7       		LDA 	DEKFLG
+1102   2661 10 05       		BPL 	L9D1
+1103   2663 E6 D7       		INC 	DEKFLG
+1104   2665 4C F8 26    		JMP 	L9N
+1105   2668 4C D1 27    L9D1 	JMP 	L9D
+1106   266B A5 B9       L9C 	LDA 	EXTRA
+1107   266D C9 C7       		CMP 	#(MSCHK/256)
+1108   266F D0 06       		BNE 	L9N1
+1109   2671 4C 34 28    		JMP 	L8
+1110   2674 4C F8 26    L9N8 	JMP 	L9N
+1111   2677 A5 BC       L9N1 	LDA 	AGRES
+1112   2679 10 7D       		BPL 	L9N
+1113   267B A4 BB       		LDY 	ALARM
+1114   267D A5 8E       		LDA 	STUK
+1115   267F 29 07       		AND 	#7
+1116   2681 AA          		TAX	
+1117   2682 C9 02       		CMP 	#2
+1118   2684 90 06       		BCC 	L9N2
+1119   2686 B1 D5       		LDA 	(DEKCNT),Y
+1120   2688 C9 01       		CMP 	#1
+1121   268A D0 6C       		BNE 	L9N
+1122   268C 98          L9N2 	TYA	
+1123   268D 29 07       		AND 	#7
+1124   268F 38          		SEC	
+1125   2690 E5 92       		SBC 	TOX
+1126   2692 85 B8       		STA 	TMP
+1127   2694 F0 4A       		BEQ 	TD
+1128   2696 98          		TYA	
+1129   2697 38          		SEC	
+1130   2698 E5 93       		SBC 	TOY
+1131   269A 4A          		LSR 	A
+1132   269B 4A          		LSR 	A
+1133   269C 4A          		LSR 	A
+1134   269D F0 41       		BEQ 	TD
+1135   269F 85 AE       		STA 	XSAV
+1136   26A1 29 10       		AND 	#$10
+1137   26A3 F0 02       		BEQ 	L9N7
+1138   26A5 A9 E0       		LDA 	#$E0
+1139   26A7 05 AE       L9N7 	ORA 	XSAV
+1140   26A9 A8          		TAY	
+1141   26AA C5 B8       		CMP 	TMP
+1142   26AC F0 36       		BEQ 	DL
+1143   26AE 18          		CLC	
+1144   26AF 65 B8       		ADC 	TMP
+1145   26B1 F0 31       		BEQ 	DL
+1146   26B3 E0 02       		CPX 	#2
+1147   26B5 D0 41       		BNE 	L9N
+1148   26B7 A2 0A       		LDX 	#10
+1149   26B9 86 B8       L9N4 	STX 	TMP
+1150   26BB A5 B6       		LDA 	LAST
+1151   26BD 48          		PHA	
+1152   26BE A5 A6       		LDA 	BPTR
+1153   26C0 85 B6       		STA 	LAST
+1154   26C2 A5 BB       		LDA 	ALARM
+1155   26C4 20 3C 2D    		JSR 	DIF
+1156   26C7 AA          		TAX	
+1157   26C8 68          		PLA	
+1158   26C9 85 B6       		STA 	LAST
+1159   26CB E4 B8       		CPX 	TMP
+1160   26CD B0 29       		BCS 	L9N
+1161   26CF 4C 53 26    		JMP 	L9J
+1162   26D2 8A          L9N6 	TXA	
+1163   26D3 0A          		ASL 	A
+1164   26D4 38          		SEC	
+1165   26D5 E9 01       		SBC 	#1
+1166   26D7 84 B8       		STY 	TMP
+1167   26D9 C5 B8       		CMP 	TMP
+1168   26DB D0 1B       		BNE 	L9N
+1169   26DD 4C 53 26    		JMP 	L9J
+1170   26E0 A9 04       TD 		LDA 	#4
+1171   26E2 D0 06       		BNE 	L9N3
+1172   26E4 E0 02       DL 		CPX 	#2
+1173   26E6 90 EA       		BCC 	L9N6
+1174   26E8 A9 02       		LDA 	#2
+1175   26EA 3D E8 33    L9N3 	AND 	SCOD,X
+1176   26ED F0 05       		BEQ 	L9N5
+1177   26EF E6 D7       		INC 	DEKFLG
+1178   26F1 4C 53 26    		JMP 	L9J
+1179   26F4 E0 06       L9N5 	CPX 	#6
+1180   26F6 F0 C1       		BEQ 	L9N4
+1181   26F8             ;
+1182   26F8             ; In the end game pawn promotions 
+1183   26F8             ;
+1184   26F8 A5 C3       L9N 	LDA 	KFLG
+1185   26FA F0 4A       		BEQ 	L9F
+1186   26FC A5 A8       		LDA 	OLDTV
+1187   26FE C5 A1       		CMP 	IPTR
+1188   2700 D0 07       		BNE 	KR1
+1189   2702 A5 8E       		LDA 	STUK
+1190   2704 20 8C 2A    		JSR 	PTB
+1191   2707 F0 46       		BEQ 	L9M1
+1192   2709 A6 A7       KR1 	LDX 	TV
+1193   270B 20 8A 2A    		JSR 	PT2
+1194   270E D0 36       		BNE 	L9F
+1195   2710 A5 8E       		LDA 	STUK
+1196   2712 29 07       		AND 	#7
+1197   2714 C9 06       		CMP 	#6
+1198   2716 F0 06       		BEQ 	DTST
+1199   2718 C9 03       		CMP 	#3
+1200   271A B0 2A       		BCS 	L9F
+1201   271C D0 23       		BNE 	L9R
+1202   271E A5 B6       DTST 	LDA 	LAST
+1203   2720 48          		PHA	
+1204   2721 A5 A7       		LDA 	TV
+1205   2723 0A          		ASL 	A
+1206   2724 38          		SEC	
+1207   2725 E5 A2       		SBC 	SV
+1208   2727 85 B6       		STA 	LAST
+1209   2729 A5 A6       		LDA 	BPTR
+1210   272B 20 3C 2D    		JSR 	DIF
+1211   272E 85 B8       		STA 	TMP
+1212   2730 A5 A7       		LDA 	TV
+1213   2732 85 B6       		STA 	LAST
+1214   2734 A5 A1       		LDA 	IPTR
+1215   2736 20 3C 2D    		JSR 	DIF
+1216   2739 AA          		TAX	
+1217   273A 68          		PLA	
+1218   273B 85 B6       		STA 	LAST
+1219   273D E4 B8       		CPX 	TMP
+1220   273F B0 33       		BCS 	L9M2
+1221   2741 A0 F8       L9R 	LDY 	#$F8
+1222   2743 4C 89 27    		JMP 	L9Q
+1223   2746             ;		
+1224   2746             ;
+1225   2746             ;
+1226   2746 A5 8E       L9F 	LDA 	STUK
+1227   2748 20 8C 2A    		JSR 	PTB
+1228   274B D0 29       		BNE 	L90
+1229   274D A5 93       		LDA 	TOY
+1230   274F F0 70       L9M1 	BEQ 	L9M
+1231   2751 C9 38       		CMP 	#$38
+1232   2753 F0 6C       		BEQ 	L9M
+1233   2755 A5 92       		LDA 	TOX
+1234   2757 F0 1D       		BEQ 	L90
+1235   2759 C9 07       		CMP 	#7
+1236   275B F0 19       		BEQ 	L90
+1237   275D A5 88       		LDA 	KLEUR
+1238   275F 49 08       		EOR 	#8
+1239   2761 0A          		ASL 	A
+1240   2762 38          		SEC	
+1241   2763 E9 08       		SBC 	#8
+1242   2765 18          		CLC	
+1243   2766 65 A6       		ADC 	BPTR
+1244   2768 AA          		TAX	
+1245   2769 CA          		DEX	
+1246   276A 20 B3 2E    		JSR 	BUIT
+1247   276D 90 07       		BCC 	L90
+1248   276F E8          		INX	
+1249   2770 E8          		INX	
+1250   2771 20 B3 2E    		JSR 	BUIT
+1251   2774 B0 4B       L9M2	BCS 	L9M
+1252   2776 A6 8A       L90		LDX 	DEPTH
+1253   2778 E4 D9       		CPX 	PANIK
+1254   277A F0 45       		BEQ 	L9M
+1255   277C A5 90       		LDA 	MODE
+1256   277E 10 07       		BPL 	L9Q1
+1257   2780 A4 B9       		LDY 	EXTRA
+1258   2782 A2 0F       		LDX 	#15
+1259   2784 4C 59 25    		JMP 	L9A
+1260   2787 A4 B9       L9Q1	LDY 	EXTRA
+1261   2789 A6 D2       L9Q 	LDX 	S2FLG
+1262   278B F0 07       		BEQ 	L9Q2
+1263   278D A6 C6       		LDX 	DFLG
+1264   278F F0 01       		BEQ 	L9Q3
+1265   2791 C8          		INY	
+1266   2792 A2 C0       L9Q3 	LDX 	#$C0
+1267   2794 A5 B3       L9Q2 	LDA 	PASFLG
+1268   2796 30 26       		BMI 	L9Q6
+1269   2798 84 B8       		STY 	TMP
+1270   279A 86 AE       		STX 	XSAV
+1271   279C A4 A6       		LDY 	BPTR
+1272   279E A5 8F       		LDA 	TOSTUK
+1273   27A0 20 8D 2C    		JSR 	WAARDE
+1274   27A3 F0 15       		BEQ 	L9Q5
+1275   27A5 18          		CLC	
+1276   27A6 65 B8       		ADC 	TMP
+1277   27A8 85 B8       		STA 	TMP
+1278   27AA B1 D5       L9Q4 	LDA 	(DEKCNT),Y
+1279   27AC 30 0C       		BMI 	L9Q5
+1280   27AE A5 8E       		LDA 	STUK
+1281   27B0 20 8D 2C    		JSR 	WAARDE
+1282   27B3 49 FF       		EOR 	#$FF
+1283   27B5 38          		SEC	
+1284   27B6 65 B8       		ADC 	TMP
+1285   27B8 85 B8       		STA 	TMP
+1286   27BA A4 B8       L9Q5 	LDY 	TMP
+1287   27BC A6 AE       		LDX 	XSAV
+1288   27BE 4C 59 25    L9Q6 	JMP 	L9A
+1289   27C1 A5 8B       L9M 	LDA 	COST
+1290   27C3 48          L9 		PHA	
+1291   27C4 20 95 2A    		JSR 	STAT
+1292   27C7 68          		PLA	
+1293   27C8 20 45 28    		JSR 	DYNAM
+1294   27CB A6 A1       		LDX 	IPTR
+1295   27CD A5 8E       		LDA 	STUK
+1296   27CF 95 00       		STA 	BORD,X
+1297   27D1 A6 9D       L9D 	LDX 	DYNVAL
+1298   27D3 A4 9E       		LDY 	DYNVAL+1
+1299   27D5 E0 00       		CPX 	#(SCHAAK&$FF)
+1300   27D7 D0 04       		BNE 	X2
+1301   27D9 C0 39       		CPY 	#(SCHAAK/256)
+1302   27DB F0 57       		BEQ 	L8
+1303   27DD             ;
+1304   27DD             ; Calculate total value of move dynamic (STAVAL_DYNVAL)
+1305   27DD             ;
+1306   27DD 38          X2 		SEC
+1307   27DE A5 9B       		LDA  	STAVAL
+1308   27E0 E5 9D       		SBC  	DYNVAL
+1309   27E2 85 9B       		STA  	STAVAL
+1310   27E4 A5 9C       		LDA  	STAVAL+1
+1311   27E6 E5 9E       		SBC  	DYNVAL+1
+1312   27E8 85 9C       		STA  	STAVAL+1
+1313   27EA E6 89       L8A 	INC  	ZETTEN
+1314   27EC A5 9B       		LDA  	STAVAL
+1315   27EE A4 9C       		LDY  	STAVAL+1
+1316   27F0 C4 9A       		CPY  	MAXVAL+1
+1317   27F2 30 40       		BMI  	L8
+1318   27F4 D0 06       		BNE  	L10
+1319   27F6 C5 99       		CMP  	MAXVAL
+1320   27F8 90 3A       		BCC  	L8
+1321   27FA F0 38       		BEQ  	L8
+1322   27FC 85 99       L10 	STA  	MAXVAL
+1323   27FE 84 9A       		STY  	MAXVAL+1
+1324   2800 C4 A0       		CPY  	LIMIT+1
+1325   2802 30 06       		BMI  	L11
+1326   2804 D0 2F       		BNE  	L12
+1327   2806 C5 9F       		CMP  	LIMIT
+1328   2808 B0 2B       		BCS  	L12
+1329   280A A5 B9       L11 	LDA  	EXTRA
+1330   280C C9 C7       		CMP  	#(MSCHK/256)
+1331   280E F0 14       		BEQ  	L11A
+1332   2810 C9 F1       		CMP  	#$F1
+1333   2812 10 09       		BPL  	L11B
+1334   2814 18          		CLC	
+1335   2815 69 10       		ADC 	#16
+1336   2817 C5 9C       		CMP  	STAVAL+1
+1337   2819 10 09       		BPL  	L11A
+1338   281B 85 B9       		STA  	EXTRA
+1339   281D 98          L11B 	TYA	
+1340   281E 30 04       		BMI  	L11A
+1341   2820 A9 FF       		LDA  	#$FF
+1342   2822 85 BB       L11C 	STA  	ALARM
+1343   2824 A5 8A       L11A 	LDA  	DEPTH
+1344   2826 D0 0C       		BNE  	L8
+1345   2828 A5 A6       		LDA  	BPTR
+1346   282A 85 97       		STA  	ZET+1
+1347   282C A5 A1       		LDA  	IPTR
+1348   282E 85 96       		STA  	ZET
+1349   2830 A5 90       		LDA  	MODE
+1350   2832 85 98       		STA  	ZET+2
+1351   2834 60          L8 		RTS	
+1352   2835 68          L12 	PLA	
+1353   2836 68          		PLA	
+1354   2837 A5 A1       		LDA  	IPTR
+1355   2839 85 D1       		STA  	DREIG
+1356   283B 4C EE 22    		JMP  	CUTOFF
+1357   283E             ;
+1358   283E             ; DYMAM calculates situation after the move by thinking for the opponent in DYNVAL
+1359   283E             ; The whole needs to be save on the stack, just enough space for 9 plies
+1360   283E             ; alfa beta algorithm calculates new value
+1361   283E             ;	
+1362   283E A2 00       OVFLW 	LDX  	#0
+1363   2840 86 9D       		STX  	DYNVAL
+1364   2842 86 9E       		STX  	DYNVAL+1
+1365   2844 60          		RTS	
+1366   2845 A4 8A       DYNAM 	LDY  	DEPTH
+1367   2847 C8          		INY	
+1368   2848 C4 8C       		CPY  	MAXDEP
+1369   284A B0 F2       		BCS  	OVFLW
+1370   284C 85 B8       		STA  	TMP
+1371   284E C0 02       		CPY  	#2
+1372   2850 90 36       		BCC  	ZL1
+1373   2852 BA          		TSX	
+1374   2853 BD 10 01    		LDA  	$110,X
+1375   2856 38          		SEC	
+1376   2857 FD 12 01    		SBC  	$112,X
+1377   285A 85 AC       		STA  	XCNT
+1378   285C BD 0F 01    		LDA  	$10F,X
+1379   285F FD 11 01    		SBC  	$111,X
+1380   2862 85 AD       		STA  	YCNT
+1381   2864 10 16       		BPL  	NB1
+1382   2866 A6 AC       		LDX  	XCNT
+1383   2868 4A          		LSR  	A
+1384   2869 66 AC       		ROR  	XCNT
+1385   286B 4A          		LSR  	A
+1386   286C 66 AC       		ROR  	XCNT
+1387   286E 09 C0       		ORA  	#$C0
+1388   2870 48          		PHA	
+1389   2871 8A          		TXA	
+1390   2872 18          		CLC	
+1391   2873 65 AC       		ADC  	XCNT
+1392   2875 85 AC       		STA  	XCNT
+1393   2877 68          		PLA	
+1394   2878 65 AD       		ADC  	YCNT
+1395   287A 85 AD       		STA  	YCNT
+1396   287C C5 9A       NB1 	CMP  	MAXVAL+1
+1397   287E 30 08       		BMI  	ZL1
+1398   2880 D0 0E       		BNE  	ZL2
+1399   2882 A5 AC       		LDA  	XCNT
+1400   2884 C5 99       		CMP  	MAXVAL
+1401   2886 B0 08       		BCS  	ZL2
+1402   2888 A5 99       ZL1 	LDA  	MAXVAL
+1403   288A 85 AC       		STA  	XCNT
+1404   288C A5 9A       		LDA  	MAXVAL+1
+1405   288E 85 AD       		STA  	YCNT
+1406   2890 A5 9B       ZL2 	LDA  	STAVAL
+1407   2892 38          		SEC	
+1408   2893 E5 AC       		SBC  	XCNT
+1409   2895 85 AC       		STA  	XCNT
+1410   2897 A5 9C       		LDA  	STAVAL+1
+1411   2899 E5 AD       		SBC  	YCNT
+1412   289B 85 AD       		STA  	YCNT
+1413   289D A6 B8       		LDX  	TMP
+1414   289F A5 B3       		LDA  	PASFLG
+1415   28A1 10 15       		BPL  	NCT
+1416   28A3 A5 C3       		LDA  	KFLG
+1417   28A5 05 CF       		ORA  	SFLG
+1418   28A7 D0 0F       		BNE  	NCT
+1419   28A9 8A          		TXA	
+1420   28AA 18          		CLC	
+1421   28AB 69 04       		ADC  	#4
+1422   28AD C5 8D       		CMP  	MAXCOS
+1423   28AF 90 07       		BCC  	NCT
+1424   28B1 A5 AD       		LDA  	YCNT
+1425   28B3 10 03       		BPL  	NCT
+1426   28B5 4C 3E 28    		JMP  	OVFLW
+1427   28B8 84 8A       NCT 	STY  	DEPTH
+1428   28BA A5 8B       		LDA  	COST
+1429   28BC 48          		PHA	
+1430   28BD 86 8B       		STX  	COST
+1431   28BF 20 A6 29    		JSR  	DOEZET
+1432   28C2 A5 D5       		LDA  	DEKCNT
+1433   28C4 18          		CLC	
+1434   28C5 69 40       		ADC  	#64
+1435   28C7 85 D5       		STA  	DEKCNT
+1436   28C9 90 02       		BCC  	NDK
+1437   28CB E6 D6       		INC  	DEKCNT+1
+1438   28CD A6 A6       NDK 	LDX  	BPTR
+1439   28CF A4 A1       		LDY  	IPTR
+1440   28D1 20 08 2E    		JSR  	UPDAT
+1441   28D4 A5 BA       		LDA  	MVELD
+1442   28D6 48          		PHA	
+1443   28D7 A5 BD       		LDA  	LINE
+1444   28D9 48          		PHA	
+1445   28DA A5 BC       		LDA  	AGRES
+1446   28DC 48          		PHA	
+1447   28DD A5 BB       		LDA  	ALARM
+1448   28DF 48          		PHA	
+1449   28E0 A5 B9       		LDA  	EXTRA
+1450   28E2 48          		PHA	
+1451   28E3 A5 BE       		LDA  	OMODE
+1452   28E5 48          		PHA	
+1453   28E6 A5 90       		LDA  	MODE
+1454   28E8 85 BE       		STA  	OMODE
+1455   28EA A5 A5       		LDA  	RPTR
+1456   28EC 48          		PHA	
+1457   28ED A5 A9       		LDA  	CLASS
+1458   28EF 48          		PHA	
+1459   28F0 A5 9F       		LDA  	LIMIT
+1460   28F2 48          		PHA	
+1461   28F3 A5 A0       		LDA  	LIMIT+1
+1462   28F5 48          		PHA	
+1463   28F6 A5 9B       		LDA  	STAVAL
+1464   28F8 48          		PHA	
+1465   28F9 A5 AC       		LDA  	XCNT
+1466   28FB 85 9F       		STA  	LIMIT
+1467   28FD A5 9C       		LDA  	STAVAL+1
+1468   28FF 48          		PHA	
+1469   2900 A5 AD       		LDA  	YCNT
+1470   2902 85 A0       		STA  	LIMIT+1
+1471   2904 A5 99       		LDA  	MAXVAL
+1472   2906 48          		PHA	
+1473   2907 A5 9A       		LDA  	MAXVAL+1
+1474   2909 48          		PHA	
+1475   290A A5 89       		LDA  	ZETTEN
+1476   290C 48          		PHA	
+1477   290D A5 91       		LDA  	KCNT
+1478   290F 48          		PHA	
+1479   2910 A5 8E       		LDA  	STUK
+1480   2912 48          		PHA	
+1481   2913 A5 8F       		LDA  	TOSTUK
+1482   2915 48          		PHA	
+1483   2916 A5 A3       		LDA  	OLDSV
+1484   2918 48          		PHA	
+1485   2919 A5 A2       		LDA  	SV
+1486   291B 85 A3       		STA  	OLDSV
+1487   291D A5 A1       		LDA  	IPTR
+1488   291F 85 A2       		STA  	SV
+1489   2921 A5 A8       		LDA  	OLDTV
+1490   2923 48          		PHA	
+1491   2924 A5 A7       		LDA  	TV
+1492   2926 85 A8       		STA  	OLDTV
+1493   2928 A5 A6       		LDA  	BPTR
+1494   292A 85 A7       		STA  	TV
+1495   292C 20 A8 21    		JSR  	SCAN0
+1496   292F A5 A7       		LDA  	TV
+1497   2931 85 A6       		STA  	BPTR
+1498   2933 29 07       		AND  	#7
+1499   2935 85 92       		STA  	TOX
+1500   2937 45 A6       		EOR  	BPTR
+1501   2939 85 93       		STA  	TOY
+1502   293B A5 A8       		LDA  	OLDTV
+1503   293D 85 A7       		STA  	TV
+1504   293F 68          		PLA	
+1505   2940 85 A8       		STA  	OLDTV
+1506   2942 A5 A2       		LDA  	SV
+1507   2944 85 A1       		STA  	IPTR
+1508   2946 A5 A3       		LDA  	OLDSV
+1509   2948 85 A2       		STA  	SV
+1510   294A 68          		PLA	
+1511   294B 85 A3       		STA  	OLDSV
+1512   294D 68          		PLA	
+1513   294E 85 8F       		STA  	TOSTUK
+1514   2950 68          		PLA	
+1515   2951 85 8E       		STA  	STUK
+1516   2953 68          		PLA	
+1517   2954 85 91       		STA  	KCNT
+1518   2956 68          		PLA	
+1519   2957 85 89       		STA  	ZETTEN
+1520   2959 68          		PLA	
+1521   295A 85 9A       		STA  	MAXVAL+1
+1522   295C 68          		PLA	
+1523   295D 85 99       		STA  	MAXVAL
+1524   295F 68          		PLA	
+1525   2960 85 9C       		STA  	STAVAL+1
+1526   2962 68          		PLA	
+1527   2963 85 9B       		STA  	STAVAL
+1528   2965 68          		PLA	
+1529   2966 85 A0       		STA  	LIMIT+1
+1530   2968 68          		PLA	
+1531   2969 85 9F       		STA  	LIMIT
+1532   296B 68          		PLA	
+1533   296C 85 A9       		STA  	CLASS
+1534   296E 68          		PLA	
+1535   296F 85 A5       		STA  	RPTR
+1536   2971 29 0F       		AND  	#$0F
+1537   2973 85 A4       		STA  	JPTR
+1538   2975 A5 BE       		LDA  	OMODE
+1539   2977 85 90       		STA  	MODE
+1540   2979 68          		PLA	
+1541   297A 85 BE       		STA  	OMODE
+1542   297C 68          		PLA	
+1543   297D 85 B9       		STA  	EXTRA
+1544   297F 68          		PLA	
+1545   2980 85 BB       		STA  	ALARM
+1546   2982 68          		PLA	
+1547   2983 85 BC       		STA  	AGRES
+1548   2985 68          		PLA	
+1549   2986 85 BD       		STA  	LINE
+1550   2988 68          		PLA	
+1551   2989 85 BA       		STA  	MVELD
+1552   298B A5 D5       		LDA  	DEKCNT
+1553   298D 38          		SEC	
+1554   298E E9 40       		SBC  	#64
+1555   2990 85 D5       		STA  	DEKCNT
+1556   2992 B0 02       		BCS  	WDK
+1557   2994 C6 D6       		DEC  	DEKCNT+1
+1558   2996 20 F7 29    WDK 	JSR  	ONTDOE
+1559   2999 A6 A1       		LDX  	IPTR
+1560   299B A4 A6       		LDY  	BPTR
+1561   299D 20 08 2E    		JSR  	UPDAT
+1562   29A0 68          		PLA	
+1563   29A1 85 8B       		STA  	COST
+1564   29A3 C6 8A       		DEC  	DEPTH
+1565   29A5 60          		RTS
+1566   29A6             ;
+1567   29A6             ; Perform move from IPTR to BPTR of type MODE
+1568   29A6             ;
+1569   29A6 A5 90       DOEZET 	LDA  	MODE
+1570   29A8 10 1C       		BPL  	DZ3
+1571   29AA 29 08       		AND  	#8
+1572   29AC F0 0C       		BEQ  	ROK
+1573   29AE A5 A7       EP 		LDA  	TV
+1574   29B0 29 7F       		AND  	#$7F
+1575   29B2 AA          		TAX	
+1576   29B3 A9 00       		LDA  	#0
+1577   29B5 95 00       		STA  	BORD,X
+1578   29B7 4C C6 29    		JMP  	DZ3
+1579   29BA 20 2D 2A    ROK 	JSR  	HOEK
+1580   29BD B5 00       		LDA  	BORD,X
+1581   29BF 99 00 00    		STA  	BORD,Y
+1582   29C2 A9 00       		LDA  	#0
+1583   29C4 95 00       		STA  	BORD,X
+1584   29C6 A6 A1       DZ3 	LDX  	IPTR
+1585   29C8 A4 A6       		LDY  	BPTR
+1586   29CA 20 8A 2A    		JSR  	PT2
+1587   29CD D0 10       		BNE  	DZ1
+1588   29CF B5 00       		LDA  	BORD,X
+1589   29D1 29 1F       		AND  	#$1F
+1590   29D3 C0 08       		CPY  	#8
+1591   29D5 90 04       		BCC  	DZ2
+1592   29D7 C0 38       		CPY  	#$38
+1593   29D9 90 04       		BCC  	DZ1
+1594   29DB 09 05       DZ2 	ORA  	#5
+1595   29DD 29 EF       		AND  	#$EF
+1596   29DF 99 00 00    DZ1 	STA  	BORD,Y
+1597   29E2 20 C4 2E    		JSR  	KPT
+1598   29E5 A9 00       		LDA  	#0
+1599   29E7 95 00       		STA  	BORD,X
+1600   29E9 A5 88       WISSEL 	LDA  	KLEUR
+1601   29EB 49 08       		EOR  	#8
+1602   29ED 85 88       		STA  	KLEUR
+1603   29EF A9 00       		LDA  	#0
+1604   29F1 38          		SEC	
+1605   29F2 E5 C9       		SBC  	BONUS
+1606   29F4 85 C9       		STA  	BONUS
+1607   29F6 60          		RTS	
+1608   29F7             ;
+1609   29F7             ; Take move in IPTR and BPTR back.
+1610   29F7             ; Special case E.P. and castling
+1611   29F7             ;
+1612   29F7 A5 90       ONTDOE 	LDA  	MODE
+1613   29F9 10 1F       		BPL  	OD1
+1614   29FB 29 08       		AND  	#8
+1615   29FD F0 0E       		BEQ  	ONTROK
+1616   29FF A5 A7       ONTEP 	LDA  	TV
+1617   2A01 29 7F       		AND  	#$7F
+1618   2A03 AA          		TAX	
+1619   2A04 A5 8E       		LDA  	STUK
+1620   2A06 49 09       		EOR  	#9
+1621   2A08 95 00       		STA  	BORD,X
+1622   2A0A 4C 1A 2A    		JMP  	OD1
+1623   2A0D 20 2D 2A    ONTROK 	JSR  	HOEK
+1624   2A10 B9 00 00    		LDA  	BORD,Y
+1625   2A13 95 00       		STA  	BORD,X
+1626   2A15 A9 00       		LDA  	#0
+1627   2A17 99 00 00    		STA  	BORD,Y
+1628   2A1A A6 A6       OD1 	LDX  	BPTR
+1629   2A1C A4 A1       		LDY  	IPTR
+1630   2A1E A5 8F       		LDA  	TOSTUK
+1631   2A20 95 00       		STA  	BORD,X
+1632   2A22 A5 8E       		LDA  	STUK
+1633   2A24 99 00 00    		STA  	BORD,Y
+1634   2A27 20 C4 2E    		JSR  	KPT
+1635   2A2A 4C E9 29    		JMP  	WISSEL
+1636   2A2D A5 A1       HOEK 	LDA  	IPTR
+1637   2A2F 18          		CLC	
+1638   2A30 65 A6       		ADC  	BPTR
+1639   2A32 4A          		LSR  	A
+1640   2A33 A8          		TAY	
+1641   2A34 38          		SEC	
+1642   2A35 E5 A6       		SBC  	BPTR
+1643   2A37 4A          		LSR  	A
+1644   2A38 29 07       		AND  	#7
+1645   2A3A 45 A6       		EOR  	BPTR
+1646   2A3C 29 07       		AND  	#7
+1647   2A3E 45 A6       		EOR  	BPTR
+1648   2A40 AA          		TAX
+1649   2A41 60          		RTS
+1650   2A42             ;
+1651   2A42             ; Calculate total situation in STAVAL
+1652   2A42             ;
+1653   2A42 A2 00       EVAL LDX #0
+1654   2A44 86 B0       		STX 	SUM
+1655   2A46 86 B1       		STX 	SUM+1
+1656   2A48 B5 00       E1 		LDA 	BORD,X
+1657   2A4A 86 AE       		STX 	XSAV
+1658   2A4C 20 8D 2C    		JSR 	WAARDE
+1659   2A4F A6 AE       		LDX 	XSAV
+1660   2A51 B5 00       		LDA 	BORD,X
+1661   2A53 29 08       		AND 	#8
+1662   2A55 C5 88       		CMP 	KLEUR
+1663   2A57 D0 0E       		BNE 	E2
+1664   2A59 38          		SEC	
+1665   2A5A A5 B0       		LDA 	SUM
+1666   2A5C E5 9B       		SBC 	STAVAL
+1667   2A5E 85 B0       		STA 	SUM
+1668   2A60 A5 B1       		LDA 	SUM+1
+1669   2A62 E5 9C       		SBC 	STAVAL+1
+1670   2A64 4C 72 2A    		JMP 	E3
+1671   2A67 18          E2 		CLC	
+1672   2A68 A5 B0       		LDA 	SUM
+1673   2A6A 65 9B       		ADC 	STAVAL
+1674   2A6C 85 B0       		STA 	SUM
+1675   2A6E A5 B1       		LDA 	SUM+1
+1676   2A70 65 9C       		ADC 	STAVAL+1
+1677   2A72 85 B1       E3 		STA 	SUM+1
+1678   2A74 E8          		INX	
+1679   2A75 E0 40       		CPX 	#64
+1680   2A77 D0 CF       		BNE 	E1
+1681   2A79 A6 B0       		LDX 	SUM
+1682   2A7B A4 B1       		LDY 	SUM+1
+1683   2A7D 60          		RTS
+1684   2A7E             ;
+1685   2A7E             ; Test of filed has own pawn
+1686   2A7E             ;
+1687   2A7E 18          PTST 	CLC
+1688   2A7F 65 AD       		ADC  	YCNT
+1689   2A81 AA          PT0 	TAX
+1690   2A82 B5 00       PTA 	LDA  	BORD,X
+1691   2A84 29 08       		AND	 	#8
+1692   2A86 C5 88       		CMP 	KLEUR
+1693   2A88 D0 0A       		BNE 	PT1
+1694   2A8A B5 00       PT2 	LDA  	BORD,X
+1695   2A8C 29 0F       PTB 	AND 	#$0F
+1696   2A8E C9 08       		CMP 	#8
+1697   2A90 F0 02       		BEQ 	PT1
+1698   2A92 C9 01       		CMP 	#1
+1699   2A94 60          PT1 RTS
+1700   2A95             ;
+1701   2A95             ; STAT calculates statistical value of the move in IPTR and BPTR
+1702   2A95             ; Value to STAVAL
+1703   2A95             ;
+1704   2A95 A5 90       STAT 	LDA		MODE
+1705   2A97 10 43       		BPL 	GST
+1706   2A99 29 08       		AND 	#8
+1707   2A9B F0 05       		BEQ 	WROK
+1708   2A9D A9 01       WEP 	LDA 	#1
+1709   2A9F 4C DE 2A    		JMP 	GST2
+1710   2AA2 A0 FF       WROK 	LDY 	#$FF
+1711   2AA4 A5 A6       		LDA 	BPTR
+1712   2AA6 49 10       		EOR 	#$10
+1713   2AA8 20 81 2A    		JSR 	PT0
+1714   2AAB D0 02       		BNE 	WR0
+1715   2AAD C8          		INY	
+1716   2AAE C8          		INY	
+1717   2AAF 8A          WR0 	TXA	
+1718   2AB0 49 18       		EOR 	#$18
+1719   2AB2 20 81 2A    		JSR 	PT0
+1720   2AB5 D0 03       		BNE 	WR1
+1721   2AB7 C8          		INY	
+1722   2AB8 C8          		INY	
+1723   2AB9 C8          		INY	
+1724   2ABA E8          WR1 	INX	
+1725   2ABB 20 82 2A    		JSR 	PTA
+1726   2ABE D0 01       		BNE 	WR2
+1727   2AC0 C8          		INY	
+1728   2AC1 CA          WR2 	DEX	
+1729   2AC2 CA          		DEX	
+1730   2AC3 20 82 2A    		JSR 	PTA
+1731   2AC6 D0 02       		BNE 	WR3
+1732   2AC8 C8          		INY	
+1733   2AC9 C8          		INY	
+1734   2ACA 98          WR3 	TYA	
+1735   2ACB 84 B8       		STY 	TMP
+1736   2ACD 0A          		ASL 	A
+1737   2ACE 0A          		ASL 	A
+1738   2ACF 18          		CLC	
+1739   2AD0 65 B8       		ADC 	TMP
+1740   2AD2 0A          		ASL 	A
+1741   2AD3 85 B8       		STA 	TMP
+1742   2AD5 A9 00       		LDA 	#0
+1743   2AD7 85 9C       		STA 	STAVAL+1
+1744   2AD9 4C 56 2C    		JMP 	ST3
+1745   2ADC A5 8F       GST 	LDA 	 TOSTUK
+1746   2ADE 20 8D 2C    GST2 	JSR 	WAARDE
+1747   2AE1 A5 8E       		LDA 	STUK
+1748   2AE3 29 07       		AND 	#7
+1749   2AE5 AA          		TAX	
+1750   2AE6 A9 00       		LDA 	#0
+1751   2AE8 E0 06       		CPX 	#6
+1752   2AEA D0 1E       		BNE 	ST0
+1753   2AEC A6 B5       		LDX 	EINDSP
+1754   2AEE F0 14       		BEQ 	ST1A
+1755   2AF0 A5 A6       		LDA 	BPTR
+1756   2AF2 20 3C 2D    		JSR 	DIF
+1757   2AF5 85 B8       		STA 	TMP
+1758   2AF7 A5 A1       		LDA 	IPTR
+1759   2AF9 20 3C 2D    		JSR 	DIF
+1760   2AFC 38          		SEC	
+1761   2AFD E5 B8       		SBC 	TMP
+1762   2AFF 0A          		ASL 	A
+1763   2B00 0A          		ASL 	A
+1764   2B01 4C 0E 2C    		JMP 	ST1
+1765   2B04 38          ST1A 	SEC	
+1766   2B05 E9 14       		SBC 	#20
+1767   2B07 4C 0E 2C    AST1 	JMP 	ST1
+1768   2B0A E0 04       ST0 	CPX 	#4
+1769   2B0C 90 4C       		BCC 	ST2A
+1770   2B0E D0 3A       		BNE 	ST2E
+1771   2B10 A6 8F       		LDX 	TOSTUK
+1772   2B12 D0 43       		BNE 	ST2F
+1773   2B14 85 B8       		STA 	TMP
+1774   2B16 A5 A1       		LDA 	IPTR
+1775   2B18 45 A6       		EOR 	BPTR
+1776   2B1A 29 20       		AND 	#$20
+1777   2B1C F0 10       		BEQ 	ST2C
+1778   2B1E A5 88       		LDA 	KLEUR
+1779   2B20 0A          		ASL 	A
+1780   2B21 0A          		ASL 	A
+1781   2B22 45 A6       		EOR 	BPTR
+1782   2B24 29 20       		AND 	#$20
+1783   2B26 F0 04       		BEQ 	ST2D
+1784   2B28 A9 19       		LDA 	#25
+1785   2B2A D0 02       		BNE 	ST2C
+1786   2B2C A9 E7       ST2D 	LDA 	#$100-25
+1787   2B2E 18          ST2C 	CLC	
+1788   2B2F 65 B8       		ADC 	TMP
+1789   2B31 A8          		TAY	
+1790   2B32 A5 A1       		LDA 	IPTR
+1791   2B34 29 07       		AND 	#7
+1792   2B36 AA          		TAX	
+1793   2B37 98          		TYA	
+1794   2B38 38          		SEC	
+1795   2B39 FD 80 36    		SBC 	TOREN,X
+1796   2B3C A8          		TAY	
+1797   2B3D A5 A6       		LDA 	BPTR
+1798   2B3F 29 07       		AND 	#7
+1799   2B41 AA          		TAX	
+1800   2B42 98          		TYA	
+1801   2B43 18          		CLC	
+1802   2B44 7D 80 36    		ADC 	TOREN,X
+1803   2B47 4C 57 2B    		JMP 	ST2F
+1804   2B4A E0 05       ST2E 	CPX 	#5
+1805   2B4C D0 09       		BNE 	ST2F
+1806   2B4E A6 BF       		LDX 	NR
+1807   2B50 E0 08       		CPX 	#8
+1808   2B52 B0 03       		BCS 	ST2F
+1809   2B54 38          		SEC	
+1810   2B55 E9 0F       		SBC 	#15
+1811   2B57 4C 1A 2C    ST2F 	JMP 	ST2
+1812   2B5A E0 02       ST2A 	CPX 	#2
+1813   2B5C B0 A9       		BCS 	AST1
+1814   2B5E A6 D9       		LDX 	PANIK
+1815   2B60 CA          		DEX	
+1816   2B61 E4 8A       		CPX 	DEPTH
+1817   2B63 D0 02       		BNE 	NPB
+1818   2B65 E6 9C       		INC 	STAVAL+1
+1819   2B67 18          NPB 	CLC	
+1820   2B68 69 0F       		ADC 	#15
+1821   2B6A A6 B5       		LDX 	EINDSP
+1822   2B6C F0 03       		BEQ 	ESP
+1823   2B6E 18          		CLC	
+1824   2B6F 69 1E       		ADC 	#30
+1825   2B71 A6 88       ESP 	LDX 	KLEUR
+1826   2B73 F0 12       		BEQ 	ZAZ
+1827   2B75 A6 CC       WAZ 	LDX 	 KP1
+1828   2B77 B4 00       		LDY 	BORD,X
+1829   2B79 30 21       		BMI 	NKV
+1830   2B7B A6 A1       		LDX 	IPTR
+1831   2B7D 85 B8       		STA 	TMP
+1832   2B7F B5 40       		LDA 	MARK,X
+1833   2B81 29 0E       		AND 	#$0E
+1834   2B83 F0 19       		BEQ 	NKV2
+1835   2B85 D0 10       		BNE 	NKV3
+1836   2B87 A6 CD       ZAZ 	LDX 	KP2
+1837   2B89 B4 00       		LDY 	BORD,X
+1838   2B8B 30 0F       		BMI 	NKV
+1839   2B8D A6 A1       		LDX 	IPTR
+1840   2B8F 85 B8       		STA 	TMP
+1841   2B91 B5 40       		LDA 	MARK,X
+1842   2B93 29 E0       		AND 	#$E0
+1843   2B95 F0 07       		BEQ 	NKV2
+1844   2B97 A5 B8       NKV3 	LDA 	TMP
+1845   2B99 38          		SEC	
+1846   2B9A E9 1E       		SBC 	#30
+1847   2B9C 85 B8       NKV 	STA 	TMP
+1848   2B9E A5 A1       NKV2 	LDA 	IPTR
+1849   2BA0 29 38       		AND 	#$38
+1850   2BA2 85 AD       		STA 	YCNT
+1851   2BA4 45 A1       		EOR 	IPTR
+1852   2BA6 85 AC       		STA 	XCNT
+1853   2BA8 A5 AC       		LDA 	XCNT
+1854   2BAA 38          		SEC	
+1855   2BAB E9 02       		SBC 	#2
+1856   2BAD 30 05       		BMI 	SP1
+1857   2BAF 20 7E 2A    		JSR 	PTST
+1858   2BB2 F0 07       		BEQ 	SP2
+1859   2BB4 A5 B8       SP1 	LDA 	TMP
+1860   2BB6 38          		SEC	
+1861   2BB7 E9 0F       		SBC 	#15
+1862   2BB9 85 B8       		STA 	TMP
+1863   2BBB A5 AC       SP2 	LDA 	XCNT
+1864   2BBD 18          		CLC	
+1865   2BBE 69 02       		ADC 	#2
+1866   2BC0 C9 08       		CMP 	#8
+1867   2BC2 B0 05       		BCS 	SP3
+1868   2BC4 20 7E 2A    		JSR 	PTST
+1869   2BC7 F0 07       		BEQ 	SP4
+1870   2BC9 A5 B8       SP3 	LDA 	TMP
+1871   2BCB 38          		SEC	
+1872   2BCC E9 0F       		SBC 	#15
+1873   2BCE 85 B8       		STA 	TMP
+1874   2BD0 A5 A6       SP4 	LDA 	BPTR
+1875   2BD2 38          		SEC	
+1876   2BD3 E9 08       		SBC 	#8
+1877   2BD5 30 2E       		BMI 	PROM
+1878   2BD7 C5 A1       		CMP 	IPTR
+1879   2BD9 F0 0C       		BEQ 	SP5
+1880   2BDB 20 81 2A    		JSR 	PT0
+1881   2BDE D0 07       		BNE 	SP5
+1882   2BE0 38          		SEC	
+1883   2BE1 A5 B8       		LDA 	TMP
+1884   2BE3 E9 28       		SBC 	#40
+1885   2BE5 85 B8       		STA 	TMP
+1886   2BE7 A5 A6       SP5 	LDA 	BPTR
+1887   2BE9 18          		CLC	
+1888   2BEA 69 08       		ADC 	#8
+1889   2BEC C9 40       		CMP 	#64
+1890   2BEE B0 15       		BCS 	PROM
+1891   2BF0 C5 A1       		CMP 	IPTR
+1892   2BF2 F0 0C       		BEQ 	SP6
+1893   2BF4 20 81 2A    		JSR 	PT0
+1894   2BF7 D0 07       		BNE 	SP6
+1895   2BF9 38          		SEC	
+1896   2BFA A5 B8       		LDA 	TMP
+1897   2BFC E9 28       		SBC 	#40
+1898   2BFE 85 B8       		STA 	TMP
+1899   2C00 A5 B8       SP6 	LDA 	TMP
+1900   2C02 4C 0E 2C    		JMP 	ST1
+1901   2C05 A9 07       PROM 	LDA 	#7
+1902   2C07 18          		CLC	
+1903   2C08 65 9C       		ADC 	STAVAL+1
+1904   2C0A 85 9C       		STA 	STAVAL+1
+1905   2C0C A9 00       		LDA 	#0
+1906   2C0E A6 A6       ST1 	LDX 	 BPTR
+1907   2C10 18          		CLC	
+1908   2C11 7D C0 32    		ADC 	POSVAL,X
+1909   2C14 A6 A1       		LDX 	IPTR
+1910   2C16 38          		SEC	
+1911   2C17 FD C0 32    		SBC 	POSVAL,X
+1912   2C1A 85 B8       ST2 	STA 	TMP
+1913   2C1C A5 A8       		LDA 	OLDTV
+1914   2C1E 29 3F       		AND 	#$3F
+1915   2C20 C5 A1       		CMP 	IPTR
+1916   2C22 D0 13       		BNE 	ST2B
+1917   2C24 A5 8E       		LDA 	STUK
+1918   2C26 29 07       		AND 	#7
+1919   2C28 C9 06       		CMP 	#6
+1920   2C2A F0 0B       		BEQ 	ST2B
+1921   2C2C C9 03       		CMP 	#3
+1922   2C2E 90 07       		BCC 	ST2B
+1923   2C30 A5 B8       		LDA 	TMP
+1924   2C32 38          		SEC	
+1925   2C33 E9 0F       		SBC 	#15
+1926   2C35 85 B8       		STA 	TMP
+1927   2C37 A5 88       ST2B 	LDA 	KLEUR
+1928   2C39 0A          		ASL 	A
+1929   2C3A 18          		CLC	
+1930   2C3B 65 A6       		ADC 	BPTR
+1931   2C3D 38          		SEC	
+1932   2C3E E9 08       		SBC 	#8
+1933   2C40 A8          		TAY	
+1934   2C41 29 C0       		AND 	#$C0
+1935   2C43 D0 11       		BNE 	ST3
+1936   2C45 98          		TYA	
+1937   2C46 C5 A1       		CMP 	IPTR
+1938   2C48 F0 0C       		BEQ 	ST3
+1939   2C4A 20 81 2A    		JSR 	PT0
+1940   2C4D D0 07       		BNE 	ST3
+1941   2C4F A5 B8       		LDA 	TMP
+1942   2C51 38          		SEC	
+1943   2C52 E9 0F       		SBC 	#15
+1944   2C54 85 B8       		STA 	TMP
+1945   2C56 A5 B8       ST3 	LDA 	TMP
+1946   2C58 10 02       		BPL 	ST4
+1947   2C5A C6 9C       		DEC 	STAVAL+1
+1948   2C5C A6 8F       ST4 	LDX 	TOSTUK
+1949   2C5E E0 02       		CPX 	#2
+1950   2C60 90 10       		BCC 	ST5
+1951   2C62 E0 08       		CPX 	#8
+1952   2C64 F0 0C       		BEQ 	ST5
+1953   2C66 24 C9       		BIT 	BONUS
+1954   2C68 10 02       		BPL 	ST4A
+1955   2C6A E6 9C       		INC 	STAVAL+1
+1956   2C6C E5 C9       ST4A 	SBC 	BONUS
+1957   2C6E B0 02       		BCS 	ST5
+1958   2C70 C6 9C       		DEC 	STAVAL+1
+1959   2C72 85 9B       ST5 	STA 	STAVAL
+1960   2C74 A5 8A       		LDA 	DEPTH
+1961   2C76 D0 14       		BNE 	S1
+1962   2C78 A5 B2       		LDA 	RANDOM
+1963   2C7A 18          		CLC	
+1964   2C7B 69 27       		ADC 	#$27
+1965   2C7D 85 B2       		STA 	RANDOM
+1966   2C7F 4A          		LSR 	A
+1967   2C80 4A          		LSR 	A
+1968   2C81 4A          		LSR 	A
+1969   2C82 4A          		LSR 	A
+1970   2C83 18          		CLC	
+1971   2C84 65 9B       		ADC 	STAVAL
+1972   2C86 85 9B       		STA 	STAVAL
+1973   2C88 90 02       		BCC 	S1
+1974   2C8A E6 9C       		INC 	STAVAL+1
+1975   2C8C 60          S1 		RTS
+1976   2C8D             ;
+1977   2C8D             ; determine value of piece in A with colour
+1978   2C8D             ;
+1979   2C8D 29 1F       WAARDE 	AND 	#$1F
+1980   2C8F C9 0F       		CMP 	#$0F
+1981   2C91 08          		PHP	
+1982   2C92 29 0F       		AND 	#$0F
+1983   2C94 C9 08       		CMP 	#8
+1984   2C96 D0 02       		BNE 	W1
+1985   2C98 A9 01       		LDA 	#1
+1986   2C9A 29 07       W1 		AND 	#7
+1987   2C9C 0A          		ASL 	A
+1988   2C9D AA          		TAX	
+1989   2C9E BD C0 33    		LDA 	WTAB,X
+1990   2CA1 85 9B       		STA 	STAVAL
+1991   2CA3 BD C1 33    		LDA 	WTAB+1,X
+1992   2CA6 28          		PLP	
+1993   2CA7 90 02       		BCC 	W2
+1994   2CA9 A9 02       		LDA 	#2
+1995   2CAB 85 9C       W2 		STA 	STAVAL+1
+1996   2CAD 60          		RTS
+1997   2CAE             ;
+1998   2CAE             ; Determine movability of pieces by counting number of legal moves
+1999   2CAE             ;
+2000   2CAE A9 C2       MTMOB 	LDA 	#(TZET&$FF)
+2001   2CB0 85 94       		STA 	PROCES
+2002   2CB2 A9 2C       		LDA 	#(TZET/256)
+2003   2CB4 85 95       		STA 	PROCES+1
+2004   2CB6 20 94 22    		JSR 	SCAN3
+2005   2CB9 A5 89       		LDA 	ZETTEN
+2006   2CBB 18          		CLC	
+2007   2CBC 65 C7       		ADC 	MOB2
+2008   2CBE 6A          		ROR 	A
+2009   2CBF 85 C7       		STA 	MOB2
+2010   2CC1 60          		RTS	
+2011   2CC2 E6 89       TZET 	INC 	ZETTEN
+2012   2CC4 60          		RTS	
+2013   2CC5             ;
+2014   2CC5             ; Test move entered and set MODE
+2015   2CC5             ;
+2016   2CC5 A5 A1       ZTST 	LDA 	IPTR
+2017   2CC7 C5 96       		CMP 	ZET
+2018   2CC9 D0 0C       		BNE 	UNEQ
+2019   2CCB A5 A6       		LDA 	BPTR
+2020   2CCD C5 97       		CMP 	ZET+1
+2021   2CCF D0 06       		BNE 	UNEQ
+2022   2CD1 A5 90       		LDA 	MODE
+2023   2CD3 85 98       		STA 	ZET+2
+2024   2CD5 E6 CA       		INC 	OKFLG
+2025   2CD7 E6 89       UNEQ 	INC 	ZETTEN
+2026   2CD9 60          		RTS
+2027   2CDA             ;		
+2028   2CDA             ; Count pawns, queens, and fast pieces
+2029   2CDA             ; Note postions of both kings
+2030   2CDA             ; Count number of pawns per line
+2031   2CDA             ;
+2032   2CDA A0 3F       KTEL 	LDY 	#63
+2033   2CDC A9 01       		LDA 	#1
+2034   2CDE 85 C3       		STA 	KFLG
+2035   2CE0 A9 00       		LDA 	#0
+2036   2CE2 85 C6       		STA 	DFLG
+2037   2CE4 85 CB       		STA 	PFLG
+2038   2CE6 85 D8       		STA 	SDIF
+2039   2CE8 A2 07       		LDX 	#7
+2040   2CEA 9D 80 36    KT0 	STA 	TOREN,X
+2041   2CED CA          		DEX	
+2042   2CEE 10 FA       		BPL 	KT0
+2043   2CF0 B9 00 00    KT1 	LDA 	BORD,Y
+2044   2CF3 F0 43       		BEQ 	KT2
+2045   2CF5 29 07       		AND 	#7
+2046   2CF7 C9 06       		CMP 	#6
+2047   2CF9 D0 09       		BNE 	KT4
+2048   2CFB B9 00 00    		LDA 	BORD,Y
+2049   2CFE 20 C4 2E    		JSR 	KPT
+2050   2D01 4C 38 2D    		JMP 	KT2
+2051   2D04 C9 02       KT4 	CMP 	#2
+2052   2D06 F0 20       		BEQ 	KT5
+2053   2D08 B0 12       		BCS 	KT3
+2054   2D0A E6 CB       		INC 	PFLG
+2055   2D0C 98          		TYA	
+2056   2D0D 29 07       		AND 	#7
+2057   2D0F AA          		TAX	
+2058   2D10 BD 80 36    		LDA 	TOREN,X
+2059   2D13 38          		SEC	
+2060   2D14 E9 0C       		SBC 	#12
+2061   2D16 9D 80 36    		STA 	TOREN,X
+2062   2D19 4C 38 2D    		JMP 	KT2
+2063   2D1C A2 00       KT3 	LDX 	#0
+2064   2D1E 86 C3       		STX 	KFLG
+2065   2D20 C9 05       		CMP 	#5
+2066   2D22 D0 04       		BNE 	KT5
+2067   2D24 A2 01       		LDX 	#1
+2068   2D26 86 C6       		STX 	DFLG
+2069   2D28 B9 00 00    KT5 	LDA 	BORD,Y
+2070   2D2B 29 08       		AND 	#8
+2071   2D2D C5 88       		CMP 	KLEUR
+2072   2D2F D0 05       		BNE 	KT6
+2073   2D31 C6 D8       		DEC 	SDIF
+2074   2D33 4C 38 2D    		JMP 	KT2
+2075   2D36 E6 D8       KT6 	INC 	SDIF
+2076   2D38 88          KT2 	DEY	
+2077   2D39 10 B5       		BPL 	KT1
+2078   2D3B 60          		RTS
+2079   2D3C             ;
+2080   2D3C             ; Calculate type of distance between BPTR and LAST
+2081   2D3C             ;
+2082   2D3C 20 67 2D    DIF 	JSR 	SPLIT
+2083   2D3F 86 AC       		STX 	XCNT
+2084   2D41 84 AD       		STY 	YCNT
+2085   2D43 A5 B6       		LDA 	LAST
+2086   2D45 20 67 2D    		JSR 	SPLIT
+2087   2D48 8A          		TXA	
+2088   2D49 38          		SEC	
+2089   2D4A E5 AC       		SBC 	XCNT
+2090   2D4C 20 71 2D    		JSR 	ABS
+2091   2D4F 85 AE       		STA 	XSAV
+2092   2D51 98          		TYA	
+2093   2D52 38          		SEC	
+2094   2D53 E5 AD       		SBC 	YCNT
+2095   2D55 20 71 2D    		JSR 	ABS
+2096   2D58 C5 AE       		CMP 	XSAV
+2097   2D5A 10 05       		BPL 	D1
+2098   2D5C AA          		TAX	
+2099   2D5D A5 AE       		LDA 	XSAV
+2100   2D5F 86 AE       		STX 	XSAV
+2101   2D61 0A          D1 		ASL 	A
+2102   2D62 0A          		ASL 	A
+2103   2D63 18          		CLC	
+2104   2D64 65 AE       		ADC 	XSAV
+2105   2D66 60          		RTS
+2106   2D67             ;
+2107   2D67             ; Split A into X and Y 
+2108   2D67             ;
+2109   2D67 48          SPLIT 	PHA
+2110   2D68 29 07       		AND 	#7
+2111   2D6A AA          		TAX
+2112   2D6B 68          		PLA
+2113   2D6C 4A          		LSR 	A
+2114   2D6D 4A          		LSR 	A
+2115   2D6E 4A          		LSR 	A
+2116   2D6F A8          		TAY
+2117   2D70 60          		RTS
+2118   2D71             ;
+2119   2D71             ; Calaculate absolute value of A
+2120   2D71             ;
+2121   2D71 C9 00       ABS 	CMP 	#0
+2122   2D73 10 05       		BPL 	AB1
+2123   2D75 49 FF       		EOR 	#$FF
+2124   2D77 18          		CLC
+2125   2D78 69 00       		ADC 	#0
+2126   2D7A 60          AB1 	RTS
+2127   2D7B             ;
+2128   2D7B             ; Print the string pointed at by X
+2129   2D7B             ; Note that OUTALL has to preserve X
+2130   2D7B             ;
+2131   2D7B 20 93 2F    P1 		JSR 	OUTALL 	; Print character to output
+2132   2D7E E8          		INX
+2133   2D7F BD 30 23    PRT 	LDA 	MES1,X
+2134   2D82 D0 F7       		BNE P1
+2135   2D84 60          		RTS
+2136   2D85 E6 89       COMP 	INC  	ZETTEN
+2137   2D87 60          		RTS
+2138   2D88             ;
+2139   2D88             ; Check what the last move was
+2140   2D88             ; if a higher rank piece is attcked the attacker is noted in AGRES
+2141   2D88             ; and the attacked in ALARM, the direction of the attack in LINE
+2142   2D88             ; The worth of the attacked piece goes to EXTRA
+2143   2D88             ; If a lower piece is attacked we check if enough cover present
+2144   2D88             ; If not we check the threat, MSB on of AGRES set to indicate cover helps
+2145   2D88             ;
+2146   2D88 A5 8F       KIJK 	LDA 	TOSTUK
+2147   2D8A F0 7B       		BEQ 	K1
+2148   2D8C 29 07       		AND 	#7
+2149   2D8E C9 06       		CMP 	#6
+2150   2D90 F0 25       		BEQ 	K2
+2151   2D92 A6 A4       		LDX 	JPTR
+2152   2D94 BD 90 33    		LDA 	GRP,X
+2153   2D97 C5 C1       		CMP 	MOVDIR
+2154   2D99 F0 6C       		BEQ 	K1
+2155   2D9B BA          		TSX	
+2156   2D9C BD 16 01    		LDA 	$116,X
+2157   2D9F C9 C7       		CMP 	#(MSCHK/256)
+2158   2DA1 F0 14       		BEQ 	K2
+2159   2DA3 BD 13 01    		LDA 	$113,X
+2160   2DA6 4A          		LSR 	A
+2161   2DA7 F0 02       		BEQ 	K1A
+2162   2DA9 B0 0C       		BCS 	K2
+2163   2DAB A5 A9       K1A 	LDA 	CLASS
+2164   2DAD 29 04       		AND 	#4
+2165   2DAF D0 06       		BNE 	K2
+2166   2DB1 A6 A1       		LDX 	IPTR
+2167   2DB3 E4 A7       		CPX 	TV
+2168   2DB5 D0 50       		BNE 	K1
+2169   2DB7 A5 8E       K2 		LDA 	STUK
+2170   2DB9 29 0F       		AND 	#$0F
+2171   2DBB AA          		TAX	
+2172   2DBC BD E8 33    		LDA 	SCOD,X
+2173   2DBF A4 A6       		LDY 	BPTR
+2174   2DC1 39 40 00    		AND 	MARK,Y
+2175   2DC4 F0 06       		BEQ 	K5
+2176   2DC6 B1 D5       		LDA 	(DEKCNT),Y
+2177   2DC8 30 02       		BMI 	K5
+2178   2DCA F0 00       		BEQ 	K5
+2179   2DCC A5 8F       K5 		LDA 	TOSTUK
+2180   2DCE F0 37       		BEQ 	K1
+2181   2DD0 20 8D 2C    		JSR 	WAARDE
+2182   2DD3 85 B8       		STA 	TMP
+2183   2DD5 A5 8E       		LDA 	STUK
+2184   2DD7 20 8D 2C    		JSR 	WAARDE
+2185   2DDA C5 B8       		CMP 	 TMP
+2186   2DDC A9 00       		LDA 	#0
+2187   2DDE 90 0A       		BCC 	K4
+2188   2DE0 A4 A6       		LDY 	BPTR
+2189   2DE2 B1 D5       		LDA 	(DEKCNT),Y
+2190   2DE4 F0 21       		BEQ 	K1
+2191   2DE6 30 1F       		BMI 	K1
+2192   2DE8 A9 80       		LDA 	#$80
+2193   2DEA A6 B8       K4 		LDX 	TMP
+2194   2DEC E4 B9       		CPX 	EXTRA
+2195   2DEE 30 17       		BMI 	K1
+2196   2DF0 F0 15       		BEQ 	K1
+2197   2DF2 86 B9       K3 		STX 	EXTRA
+2198   2DF4 05 A1       		ORA 	IPTR
+2199   2DF6 85 BC       		STA 	AGRES
+2200   2DF8 A6 A4       		LDX 	JPTR
+2201   2DFA BD 70 33    		LDA 	XDIR,X
+2202   2DFD 18          		CLC	
+2203   2DFE 7D 80 33    		ADC 	YDIR,X
+2204   2E01 85 BD       		STA 	LINE
+2205   2E03 A6 A6       		LDX 	BPTR
+2206   2E05 86 BB       		STX 	ALARM
+2207   2E07 60          K1 		RTS
+2208   2E08             ;
+2209   2E08             ; Keep in array MARK on which filed CHESS can be given by which piece.
+2210   2E08             ; Evry bit in MARK is a piece
+2211   2E08             ;
+2212   2E08 B5 40       UPDAT 	LDA 	MARK,X
+2213   2E0A 29 EE       		AND 	#$EE
+2214   2E0C F0 03       		BEQ 	UD1
+2215   2E0E 4C 1C 2E    		JMP 	WIS
+2216   2E11 B9 40 00    UD1 	LDA 	MARK,Y
+2217   2E14 29 EE       		AND 	#$EE
+2218   2E16 F0 03       		BEQ 	UD2
+2219   2E18 4C 25 2E    		JMP 	MERK
+2220   2E1B 60          UD2 	RTS	
+2221   2E1C A2 3F       WIS 	LDX 	#63
+2222   2E1E A9 00       		LDA 	#0
+2223   2E20 95 40       WI1 	STA 	MARK,X
+2224   2E22 CA          		DEX	
+2225   2E23 10 FB       		BPL 	WI1
+2226   2E25 A4 CC       MERK 	LDY 	KP1
+2227   2E27 A9 01       		LDA 	#1
+2228   2E29 20 5A 2E    		JSR 	PAARD
+2229   2E2C A4 CD       		LDY 	KP2
+2230   2E2E A9 10       		LDA 	#$10
+2231   2E30 20 5A 2E    		JSR 	PAARD
+2232   2E33 A2 07       		LDX 	#7
+2233   2E35 A4 CC       MK1 	LDY 	KP1
+2234   2E37 A9 02       		LDA 	#2
+2235   2E39 20 86 2E    		JSR 	LIJN
+2236   2E3C A4 CD       		LDY 	KP2
+2237   2E3E A9 20       		LDA 	#$20
+2238   2E40 20 86 2E    		JSR 	LIJN
+2239   2E43 CA          		DEX	
+2240   2E44 E0 04       		CPX 	#4
+2241   2E46 B0 ED       		BCS 	MK1
+2242   2E48 A4 CC       MK2 	LDY 	KP1
+2243   2E4A A9 04       		LDA 	#4
+2244   2E4C 20 86 2E    		JSR 	LIJN
+2245   2E4F A4 CD       		LDY 	KP2
+2246   2E51 A9 40       		LDA 	#$40
+2247   2E53 20 86 2E    		JSR 	LIJN
+2248   2E56 CA          		DEX	
+2249   2E57 10 EF       		BPL 	MK2
+2250   2E59 60          		RTS
+2251   2E5A             ;
+2252   2E5A             ; Mark in array MARK the patterns of a Knight jumps
+2253   2E5A             ; Knight color is $10 or $01
+2254   2E5A             ;
+2255   2E5A 84 B8       PAARD 	STY 	TMP
+2256   2E5C 85 CE       		STA 	CODE
+2257   2E5E A0 07       		LDY 	#7
+2258   2E60 A5 B8       PD0 	LDA 	TMP
+2259   2E62 18          		CLC	
+2260   2E63 79 E0 33    		ADC 	RICHT+8,Y
+2261   2E66 30 1A       		BMI 	PD2
+2262   2E68 AA          		TAX	
+2263   2E69 C9 40       		CMP 	#64
+2264   2E6B B0 15       		BCS 	PD2
+2265   2E6D 45 B8       		EOR 	TMP
+2266   2E6F 29 04       		AND 	#4
+2267   2E71 F0 09       		BEQ 	PD1
+2268   2E73 A5 B8       		LDA 	TMP
+2269   2E75 59 E0 33    		EOR 	RICHT+8,Y
+2270   2E78 29 04       		AND 	#4
+2271   2E7A D0 06       		BNE 	PD2
+2272   2E7C B5 40       PD1 	LDA 	MARK,X
+2273   2E7E 05 CE       		ORA 	CODE
+2274   2E80 95 40       		STA 	MARK,X
+2275   2E82 88          PD2 	DEY	
+2276   2E83 10 DB       		BPL 	PD0
+2277   2E85 60          		RTS
+2278   2E86             ;
+2279   2E86             ; Scan a line to mark fields where CHESS is possible by 
+2280   2E86             ; fast moving pieces
+2281   2E86             ;
+2282   2E86 85 CE       LIJN 	STA 	CODE
+2283   2E88 98          LY0 	TYA	
+2284   2E89 84 B8       		STY 	TMP
+2285   2E8B 18          		CLC	
+2286   2E8C 7D D8 33    		ADC 	RICHT,X
+2287   2E8F 30 21       		BMI 	LY2
+2288   2E91 A8          		TAY	
+2289   2E92 C9 40       		CMP 	#64
+2290   2E94 B0 1C       		BCS 	LY2
+2291   2E96 45 B8       		EOR 	TMP
+2292   2E98 29 04       		AND 	#4
+2293   2E9A F0 09       		BEQ 	LY1
+2294   2E9C A5 B8       		LDA 	TMP
+2295   2E9E 5D D8 33    		EOR 	RICHT,X
+2296   2EA1 29 04       		AND 	#4
+2297   2EA3 D0 0D       		BNE 	LY2
+2298   2EA5 B9 40 00    LY1 	LDA 	MARK,Y
+2299   2EA8 05 CE       		ORA 	CODE
+2300   2EAA 99 40 00    		STA 	MARK,Y
+2301   2EAD B9 00 00    		LDA 	BORD,Y
+2302   2EB0 F0 D6       		BEQ 	LY0
+2303   2EB2 60          LY2 RTS
+2304   2EB3             ;
+2305   2EB3             ; Test if enemy piece on field
+2306   2EB3             ;
+2307   2EB3 B5 00       BUIT 	LDA  	BORD,X
+2308   2EB5 29 08       		AND 	#8
+2309   2EB7 C5 88       		CMP  	KLEUR
+2310   2EB9 F0 07       		BEQ 	BT1
+2311   2EBB B5 00       		LDA  	BORD,X
+2312   2EBD 29 07       		AND 	#7
+2313   2EBF C9 02       		CMP 	#2
+2314   2EC1 60          		RTS
+2315   2EC2 18          BT1 	CLC
+2316   2EC3 60          		RTS
+2317   2EC4             ;
+2318   2EC4             ; Store positions Kings in KP1 (white) and KP2 (black)
+2319   2EC4             ;
+2320   2EC4 29 0F       KPT 	AND 	#$0F
+2321   2EC6 C9 06       		CMP 	#6
+2322   2EC8 D0 05       		BNE 	KPT1
+2323   2ECA 84 CD       		STY  	KP2
+2324   2ECC 4C D5 2E    		JMP 	KPT2
+2325   2ECF C9 0E       KPT1 	CMP 	#$0E
+2326   2ED1 D0 02       		BNE 	KPT2
+2327   2ED3 84 CC       		STY  	KP1
+2328   2ED5 60          KPT2 	RTS
+2329   2ED6             ;
+2330   2ED6             ; Change time of black and white so time of player are
+2331   2ED6             ; ETYD and MTYD.
+2332   2ED6             ; Usurpator II is not keeping time in seconds
+2333   2ED6             ;
+2334   2ED6 A2 03       WTYD 	LDX 	#3
+2335   2ED8 A5 82       		LDA 	MTYD
+2336   2EDA 18          		CLC	
+2337   2EDB 69 78       		ADC 	#(TPZ&$FF)
+2338   2EDD 85 82       		STA 	MTYD
+2339   2EDF 90 02       		BCC 	WT1
+2340   2EE1 E6 83       		INC 	MTYD+1
+2341   2EE3 78          WT1 	SEI	
+2342   2EE4 B5 80       WTL 	LDA 	ETYD,X
+2343   2EE6 48          		PHA	
+2344   2EE7 B5 84       		LDA 	ETYD+4,X
+2345   2EE9 95 80       		STA 	ETYD,X
+2346   2EEB 68          		PLA	
+2347   2EEC 95 84       		STA 	ETYD+4,X
+2348   2EEE CA          		DEX	
+2349   2EEF 10 F3       		BPL 	WTL
+2350   2EF1 58          		CLI
+2351   2EF2 60          		RTS
+2352   2EF3             ;
+2353   2EF3             ; Print status during the thinking
+2354   2EF3             ;
+2355   2EF3             #IFDEF VT100
+2356   2EF3~            STATUS	JMP	VTSTAT			; VT100: show the thinking
+2357   2EF3             #ELSE
+2358   2EF3 20 9B 2F    STATUS 	JSR 	CRLF 				; new line
+2359   2EF6 A5 89       		LDA  	ZETTEN 
+2360   2EF8 20 B0 2F    		JSR 	NUMA 				; Print 2 HEX
+2361   2EFB 20 AA 2F    		JSR 	BLANK 				; Space
+2362   2EFE A5 A1       		LDA 	IPTR
+2363   2F00 A6 A6       		LDX 	BPTR
+2364   2F02 20 B4 2F    		JSR 	WRAX 				; Print 4 HEX
+2365   2F05 20 AA 2F    		JSR 	BLANK
+2366   2F08 A5 9A       		LDA 	MAXVAL+1
+2367   2F0A A6 99       		LDX 	MAXVAL
+2368   2F0C 20 B4 2F    		JSR 	WRAX
+2369   2F0F 20 AA 2F    		JSR 	BLANK
+2370   2F12 A5 8D       		LDA 	MAXCOS
+2371   2F14 20 B0 2F    		JSR 	NUMA
+2372   2F17 20 AA 2F    		JSR 	BLANK
+2373   2F1A AD FF 36    		LDA 	WORK+$2FF			; work area (FIX: was WORK)
+2374   2F1D 20 B0 2F    		JSR 	NUMA
+2375   2F20 60          		RTS
+2376   2F21             #ENDIF
+2377   2F21             ;
+2378   2F21             ; Initialize variables in zeropage
+2379   2F21             ;
+2380   2F21 A2 00       INIT 	LDX 	#0
+2381   2F23 D8          		CLD
+2382   2F24 86 B3       		STX  	PASFLG
+2383   2F26 86 8A       		STX  	DEPTH
+2384   2F28 86 8B       		STX  	COST
+2385   2F2A 86 BE       		STX  	OMODE
+2386   2F2C 86 C3       		STX  	KFLG
+2387   2F2E 86 BA       		STX  	MVELD
+2388   2F30 86 D1       		STX  	DREIG
+2389   2F32 86 D5       		STX  	DEKCNT
+2390   2F34 CA          		DEX	
+2391   2F35 86 A1       		STX  	IPTR
+2392   2F37 86 A3       		STX  	OLDSV
+2393   2F39 86 A6       		STX  	BPTR
+2394   2F3B 86 A8       		STX  	OLDTV
+2395   2F3D A2 01       		LDX  	#1
+2396   2F3F 86 BF       		STX  	NR
+2397   2F41 A2 09       		LDX  	#9
+2398   2F43 86 8C       		STX  	MAXDEP
+2399   2F45 A2 09       		LDX  	#9
+2400   2F47 86 8D       		STX  	MAXCOS
+2401   2F49 A2 08       		LDX  	#8
+2402   2F4B 86 88       		STX  	KLEUR
+2403   2F4D A2 00       		LDX  	#(SCHAAK&$ff)
+2404   2F4F 86 9F       		STX  	LIMIT
+2405   2F51 A2 39       		LDX  	#(SCHAAK/256)
+2406   2F53 86 A0       		STX  	LIMIT+1
+2407   2F55 A2 40       		LDX  	#64
+2408   2F57 86 B4       		STX  	MOB
+2409   2F59 86 C7       		STX  	MOB2
+2410   2F5B A2 34       		LDX  	#(WORK/256)
+2411   2F5D 86 D6       		STX  	DEKCNT+1
+2412   2F5F A2 07       		LDX  	#7
+2413   2F61 BD D0 33    ILP 	LDA  	BEG,X
+2414   2F64 09 80       		ORA  	#$80
+2415   2F66 95 00       		STA  	BORD,X
+2416   2F68 09 08       		ORA  	#8
+2417   2F6A 95 38       		STA  	BORD+$38,X
+2418   2F6C A9 81       		LDA  	#$81
+2419   2F6E 95 08       		STA  	BORD+8,X
+2420   2F70 A9 88       		LDA  	#$88
+2421   2F72 95 30       		STA  	BORD+$30,X
+2422   2F74 A9 00       		LDA  	#0
+2423   2F76 95 10       		STA  	BORD+$10,X
+2424   2F78 95 18       		STA  	BORD+$18,X
+2425   2F7A 95 20       		STA  	BORD+$20,X
+2426   2F7C 95 28       		STA  	BORD+$28,X
+2427   2F7E 95 80       		STA  	ETYD,X
+2428   2F80 CA          		DEX	
+2429   2F81 10 DE       		BPL  	ILP
+2430   2F83 A2 07       		LDX  	#7
+2431   2F85 86 83       		STX  	MTYD+1
+2432   2F87 86 87       		STX  	MTYD+5
+2433   2F89             #IFDEF VT100
+2434   2F89~            		LDA	#$FF		; VT100: a new game, new screen
+2435   2F89~            		STA	FIRST
+2436   2F89             #ENDIF
+2437   2F89 58          		CLI
+2438   2F8A 60          		RTS
+2439   2F8B              
+2440   2F8B             ETEXT 	= 	$ 
+2441   2F8B             
+2442   2F8B             ;
+2443   2F8B             ; KIM-1 addresses
+2444   2F8B             ;
+2445   2F8B             OUTCH	= 	$1EA0			; out character to TTY, destroys X
+2446   2F8B             GETCH	=	$1E5A			; get character from TTY destroys X
+2447   2F8B             PRTBYT	=	$1E3B			; print A as two hex characters
+2448   2F8B             ;
+2449   2F8B             ; Free running counter
+2450   2F8B             ;
+2451   2F8B             T1CL 	= 	$1744		; free running timer used for random number, $1704 is OK also
+2452   2F8B             ;
+2453   2F8B             ; KIM-1 MONITOR entry point
+2454   2F8B             ;
+2455   2F8B             MONIT 	= 	$1C4F
+2456   2F8B             
+2457   2F8B             ; KIM-1 I/O routines
+2458   2F8B             
+2459   2F8B 86 DB       INALL		STX		IOSAVX
+2460   2F8D 20 5A 1E    			JSR 	GETCH
+2461   2F90 A6 DB       			LDX		IOSAVX
+2462   2F92 60          			RTS
+2463   2F93             ;
+2464   2F93 86 DB       OUTALL		STX IOSAVX
+2465   2F95 20 A0 1E    			JSR OUTCH
+2466   2F98 A6 DB       			LDX IOSAVX
+2467   2F9A 60          			RTS
+2468   2F9B             ;
+2469   2F9B 86 DB       CRLF		STX 	IOSAVX
+2470   2F9D A9 0D       			LDA		#$0D		
+2471   2F9F 20 A0 1E    			JSR 	OUTCH
+2472   2FA2 A9 0A       			LDA		#$0A
+2473   2FA4 20 A0 1E    			JSR 	OUTCH
+2474   2FA7 A6 DB       			LDX 	IOSAVX
+2475   2FA9 60          			RTS
+2476   2FAA             ;
+2477   2FAA A9 20       BLANK		LDA		#' '
+2478   2FAC 20 93 2F    			JSR		OUTALL
+2479   2FAF 60          			RTS
+2480   2FB0             ;
+2481   2FB0             ;PRINT ACCU as to hex digits
+2482   2FB0             ;
+2483   2FB0 20 3B 1E    NUMA		JSR PRTBYT
+2484   2FB3 60          			RTS
+2485   2FB4             ;
+2486   2FB4             ; PRINT A (MSB) and X as 4 HEX
+2487   2FB4             ;
+2488   2FB4 20 3B 1E    WRAX		JSR PRTBYT
+2489   2FB7 8A          			TXA
+2490   2FB8 20 3B 1E    			JSR PRTBYT 
+2491   2FBB 60          			RTS
+2492   2FBC             
+2493   2FBC 00          PRIFLG		.BYTE 0
+2494   2FBD             ;
+2495   2FBD             
+2496   2FBD             
+2497   3300             		.ORG $3300
+2498   3300             ;
+2499   3300             ;		
+2500   3300 00 00 FF 11 RANGE 	.BYTE 	0,   0, $FF, $11,   0, $FB, $21, $21,  0, 0, 0, 0, 0, 0, 0, $F7
+2500   3304 00 FB 21 21
+2500   3308 00 00 00 00
+2500   330C 00 00 00 F7
+2501   3310 00 11 00 ED 		.BYTE 	0, $11,   0, $ED, $21, $21,  0,   0,   0, 0, 0, 0, 0, 0, 0, $E9
+2501   3314 21 21 00 00
+2501   3318 00 00 00 00
+2501   331C 00 00 00 E9
+2502   3320 00 00 00 00 		.BYTE 	0,   0,   0,   0,   0,   0,  0,  $DF,  1, 1, 1, 1, 1, 1, 1,   1
+2502   3324 00 00 00 DF
+2502   3328 01 01 01 01
+2502   332C 01 01 01 01
+2503   3330 00 00 00 CF 		.BYTE 	0,   0,   0, $CF,   7,   7,  7,    7,  0, 0, 0, 0, 0, 0, 0, $C7
+2503   3334 07 07 07 07
+2503   3338 00 00 00 00
+2503   333C 00 00 00 C7
+2504   3340 07 07 07 07 		.BYTE 	7,   7,   7,   7,   0,   0,  0,    0,  0, 0, 0, 0, 0, 0, 0, $BB
+2504   3344 00 00 00 00
+2504   3348 00 00 00 00
+2504   334C 00 00 00 BB
+2505   3350 07 07 07 07 		.BYTE 	7,   7,   7,   7,   7,   7,  7,    7,  0, 0, 0, 0, 0, 0, 0, $A7
+2505   3354 07 07 07 07
+2505   3358 00 00 00 00
+2505   335C 00 00 00 A7
+2506   3360 41 01 41 01 		.BYTE 	$41, 1, $41,   1,   1,   1,  1,    1,  0, 0, 0, 0, 0, 0, 0, $97
+2506   3364 01 01 01 01
+2506   3368 00 00 00 00
+2506   336C 00 00 00 97
+2507   3370             ;
+2508   3370 01 00 FF 00 XDIR 	.BYTE 	1, 0, $FF,   0, 1, $FF, $FF,   1, 2,  1, $FF, $FE, $FE, $FF,   1,  2
+2508   3374 01 FF FF 01
+2508   3378 02 01 FF FE
+2508   337C FE FF 01 02
+2509   3380 00 08 00 F8 YDIR 	.BYTE 	0, 8,   0, $F8, 8,   8, $F8, $F8, 8, 16,  16,   8, $F8, $F0, $F0, $F8
+2509   3384 08 08 F8 F8
+2509   3388 08 10 10 08
+2509   338C F8 F0 F0 F8
+2510   3390 00 01 00 01 GRP 	.BYTE 	0, 1,   0,   1, 2,   3,   2,   3, 4,  4,   4,   4,   4,   4,   4,  4
+2510   3394 02 03 02 03
+2510   3398 04 04 04 04
+2510   339C 04 04 04 04
+2511   33A0 04 03 04 00 PRICE 	.BYTE 	4, 3,   4,   0, 4,   0,   4,   0, 4,  0,   4,   0,   4,   0,   4,  0 
+2511   33A4 04 00 04 00
+2511   33A8 04 00 04 00
+2511   33AC 04 00 04 00
+2512   33B0 08 00 08 00 		.BYTE 	8, 0,   8,   0, 8,   0,   8,   0, 8,  0,   8,   0,   8,   0,   8,  0
+2512   33B4 08 00 08 00
+2512   33B8 08 00 08 00
+2512   33BC 08 00 08 00
+2513   33C0             
+2514   33C0 00 00 00 01 WTAB 	.WORD 0, $100, $300, $300, $500, $900, SCHAAK,0
+2514   33C4 00 03 00 03
+2514   33C8 00 05 00 09
+2514   33CC 00 39 00 00
+2515   33D0             
+2516   33D0 04 02 03 05 BEG 	.BYTE 4,   2,   3,   5,   6,   3,   2,   4
+2516   33D4 06 03 02 04
+2517   33D8 01 08 FF F8 RICHT 	.BYTE 1,   8, $FF, $F8,   9,   7, $F7, $F9
+2517   33DC 09 07 F7 F9
+2518   33E0 0A 11 0F 06 		.BYTE 10, 17,  15,   6, $F6, $EF, $F1, $FA
+2518   33E4 F6 EF F1 FA
+2519   33E8 00 00 01 02 SCOD 	.BYTE 0,   0,   1,   2,   4,   6,   0,   0
+2519   33EC 04 06 00 00
+2520   33F0 00 00 10 20 		.BYTE 0,   0, $10, $20, $40, $60,   0,   0
+2520   33F4 40 60 00 00
+2521   33F8             EDATA 	= * 
+2522   33F8             
+2523   33FA             			.ORG	$33FA
+2524   33FA             
+2525   33FA 00               		.BYTE EZERO/256
+2526   33FB DC                		.BYTE EZERO&$FF
+2527   33FC 2F                		.BYTE ETEXT/256;
+2528   33FD 8B          			.BYTE ETEXT&$FF
+2529   33FE 33          			.BYTE EDATA/256
+2530   33FF F8               		.BYTE EDATA&$FF
+2531   3400             ;
+2532   3400             ;
+2533   3400             ;
+2534   3400             ; FIX: the work area starts at WORK, nine levels of 64 bytes (DEKCNT),
+2535   3400             ; then NOTA, then TOREN, as in the book ($1400, $1640, $1680).
+2536   3400             ; WORK was $36FF here, so DEKCNT started at $3600 and TOREN ($3680)
+2537   3400             ; was overwritten by the counts of the second level of the search.
+2538   3400             WORK	= 	$3400
+2539   3400             NOTA	= 	WORK+576		; 9*64
+2540   3400             TOREN 	= 	NOTA+64
+2541   3400             ;
+2542   3400             ;
+2543   3400             ;
+2544   3400             #IFDEF VT100
+2545   3400~            ;
+2546   3400~            ;***********************************************************************
+2547   3400~            ;
+2548   3400~            ;  VT100 VERSION
+2549   3400~            ;
+2550   3400~            ;  Usurpator II on a VT100 terminal (80x24, dark squares in reverse
+2551   3400~            ;  video) on the KIM-1 TTY port. The chess engine is unchanged; this
+2552   3400~            ;  code replaces the input (INLEES), the thinking report (STATUS) and the
+2553   3400~            ;  end of game messages.
+2554   3400~            ;   - moves are typed as e2e4 and checked: only legal moves are played
+2555   3400~            ;   - castling (e1g1), en passant and promotion (Q, R, B or N)
+2556   3400~            ;   - check, checkmate and stalemate are shown for both sides
+2557   3400~            ;   - Q-Chess style screen: board, last moves, the move being thought
+2558   3400~            ;     about
+2559   3400~            ;
+2560   3400~            ;  Start at $2000 with the KIM-1 in TTY mode.
+2561   3400~            ;  Memory: $0000-$01FF, $2000-$3FFF and $4000-$4FFF.
+2562   3400~            ;
+2563   3400~            ;  Keys (upper or lower case):
+2564   3400~            ;    e2e4 RET  your move           BS   back one key
+2565   3400~            ;    N  new game, you play white   S    swap sides, Usurpator moves
+2566   3400~            ;    L  level 1-4                  R    redraw the screen
+2567   3400~            ;    Q  quit to the KIM-1 monitor
+2568   3400~            ;
+2569   3400~            ;  The legality of a move is checked with the move generator of the
+2570   3400~            ;  engine (SCAN2): two small PROCES routines collect the moves and look
+2571   3400~            ;  for a capture of the king. The engine skips its attack bookkeeping
+2572   3400~            ;  for the PROCES routines DENK and ZTST by comparing only the low byte
+2573   3400~            ;  of PROCES, so the two routines are placed at addresses with the same
+2574   3400~            ;  low bytes.
+2575   3400~            ;
+2576   3400~            ;***********************************************************************
+2577   3400~            ;
+2578   3400~            VPTR    .EQU    $E0          ;text pointer, 2 bytes (not used by the engine)
+2579   3400~            MAXML   .EQU    120          ;room for this many moves in the list
+2580   3400~            ;
+2581   3400~            ;  screen layout
+2582   3400~            ;
+2583   3400~            BCOL    .EQU    5            ;board: first column
+2584   3400~            BROW    .EQU    3            ;board: first row
+2585   3400~            PCOL    .EQU    52           ;panel: first column
+2586   3400~            VALX    .EQU    60           ;column of the values in the panel
+2587   3400~            ROWYOU  .EQU    6
+2588   3400~            ROWLAS  .EQU    9            ;row of "You"
+2589   3400~            ROWMOV  .EQU    12           ;row of "Move"
+2590   3400~            ROWTHK  .EQU    13           ;row of "Think"
+2591   3400~            ROWKEY  .EQU    15           ;row of "Key"
+2592   3400~            ROWST   .EQU    16           ;row of the status text
+2593   3400~            ;
+2594   3400~            ;----------------------------------------------------------------------
+2595   3400~            ; the two PROCES routines for the move generator
+2596   3400~            ;----------------------------------------------------------------------
+2597   3400~            ;
+2598   3400~                    .ORG    $4000+(ZTST&$FF)
+2599   3400~            GENP    JMP     GENP1        ;collect the moves (like ZTST)
+2600   3400~                    .ORG    $4000+(DENK&$FF)
+2601   3400~            KPRC    JMP     KPRC1        ;king capture (like DENK)
+2602   3400~            ;
+2603   3400~                    .ORG    $4100
+2604   3400~            ;
+2605   3400~            ;----------------------------------------------------------------------
+2606   3400~            ; VTIN: replaces INLEES. Q-Chess style: draw the screen, then either
+2607   3400~            ; let the engine move (ZET = $FF) or read a legal move of the player
+2608   3400~            ; into ZET, ZET+1. The engine has made the last move (SV, TV)
+2609   3400~            ;----------------------------------------------------------------------
+2610   3400~            ;
+2611   3400~            VTIN    CLD
+2612   3400~                    LDA     FIRST        ;a new game (INIT sets FIRST)?
+2613   3400~                    BEQ     VI1
+2614   3400~                    JSR     VTINIT
+2615   3400~                    LDA     #$00
+2616   3400~                    STA     FIRST
+2617   3400~                    JSR     SCRINI
+2618   3400~            VI1     JSR     PROPAT       ;a promotion to R, B or N
+2619   3400~                    JSR     LASTMV       ;remember the last move
+2620   3400~                    LDA     KEEPST       ;a status text from VTERR
+2621   3400~                    STA     VSTAT
+2622   3400~                    LDA     #$00
+2623   3400~                    STA     KEEPST
+2624   3400~                    STA     ENTN
+2625   3400~                    STA     VMODE
+2626   3400~                    JSR     ENDCHK       ;can the side to move move?
+2627   3400~                    LDA     NLEGAL
+2628   3400~                    BNE     VI4
+2629   3400~                    LDA     #STPAT-STTAB ;no: stalemate
+2630   3400~                    LDX     INCHK
+2631   3400~                    BEQ     VI3
+2632   3400~                    LDA     #STWIN-STTAB ;or checkmate
+2633   3400~                    LDX     KLEUR
+2634   3400~                    CPX     PSIDE
+2635   3400~                    BNE     VI3
+2636   3400~                    LDA     #STLOS-STTAB
+2637   3400~            VI3     STA     VSTAT
+2638   3400~                    LDA     #$01
+2639   3400~                    STA     VMODE        ;game over
+2640   3400~                    BNE     VTMAIN
+2641   3400~            VI4     LDA     KLEUR        ;the engine to move?
+2642   3400~                    CMP     PSIDE
+2643   3400~                    BEQ     VI5
+2644   3400~                    JMP     THINK
+2645   3400~            VI5     LDA     INCHK
+2646   3400~                    BEQ     VTMAIN
+2647   3400~                    LDA     #STCHK-STTAB
+2648   3400~                    STA     VSTAT
+2649   3400~            ;
+2650   3400~            ;  the player's turn: keys
+2651   3400~            ;
+2652   3400~            VTMAIN  JSR     SHOWB
+2653   3400~                    JSR     SHOWP
+2654   3400~            VMKEY   JSR     UPMOVE       ;the move being typed
+2655   3400~                    JSR     VKEY
+2656   3400~                    CMP     #'N'
+2657   3400~                    BNE     VM2
+2658   3400~                    JMP     NEWVT
+2659   3400~            VM2     CMP     #'R'
+2660   3400~                    BNE     VM3
+2661   3400~                    JSR     SCRINI
+2662   3400~                    JMP     VTMAIN
+2663   3400~            VM3     CMP     #'Q'
+2664   3400~                    BNE     VM4
+2665   3400~                    LDX     #SCLS-STRS
+2666   3400~                    JSR     PUTS
+2667   3400~                    JMP     MONIT
+2668   3400~            VM4     CMP     #'L'
+2669   3400~                    BNE     VM5
+2670   3400~                    LDX     LEVEL        ;next level, 1-4
+2671   3400~                    INX
+2672   3400~                    CPX     #$05
+2673   3400~                    BCC     VM4A
+2674   3400~                    LDX     #$01
+2675   3400~            VM4A    JSR     SETLEV
+2676   3400~                    JSR     SHOWP
+2677   3400~                    JMP     VMKEY
+2678   3400~            VM5     LDX     VMODE        ;game over: no more moves
+2679   3400~                    BEQ     VM6
+2680   3400~                    JMP     BADKEY
+2681   3400~            VM6     CMP     #'S'
+2682   3400~                    BNE     VM7
+2683   3400~                    LDA     PSIDE        ;swap sides
+2684   3400~                    EOR     #$08
+2685   3400~                    STA     PSIDE
+2686   3400~                    JSR     SCRINI
+2687   3400~                    JMP     THINK
+2688   3400~            VM7     CMP     #$0D
+2689   3400~                    BNE     VM8
+2690   3400~                    JMP     ENTER
+2691   3400~            VM8     JMP     INPUT
+2692   3400~            ;
+2693   3400~            BADKEY  LDA     #$07         ;BEL
+2694   3400~                    JSR     COUT
+2695   3400~                    JMP     VMKEY
+2696   3400~            ;
+2697   3400~            ;----------------------------------------------------------------------
+2698   3400~            ; THINK: let the engine move: ZET = $FF
+2699   3400~            ;----------------------------------------------------------------------
+2700   3400~            ;
+2701   3400~            THINK   JSR     SHOWB
+2702   3400~                    JSR     SHOWP
+2703   3400~                    LDA     #$00
+2704   3400~                    STA     SPIN
+2705   3400~                    STA     VSTAT
+2706   3400~                    JSR     SHOWST
+2707   3400~                    LDX     #SCUROF-STRS ;no cursor while thinking
+2708   3400~                    JSR     PUTS
+2709   3400~                    LDA     #$02
+2710   3400~                    STA     MOVPEN       ;the engine moves
+2711   3400~                    LDA     #$FF
+2712   3400~                    STA     ZET
+2713   3400~                    RTS                  ;back to ERLP
+2714   3400~            ;
+2715   3400~            ;----------------------------------------------------------------------
+2716   3400~            ; NEWVT: a new game, the player has white
+2717   3400~            ;----------------------------------------------------------------------
+2718   3400~            ;
+2719   3400~            NEWVT   JMP     START        ;INIT sets FIRST
+2720   3400~            ;
+2721   3400~            VTINIT  LDA     #$08         ;the player has white
+2722   3400~                    STA     PSIDE
+2723   3400~                    LDA     #$FF
+2724   3400~                    STA     LPF          ;no moves yet
+2725   3400~                    STA     LCF
+2726   3400~                    LDA     #$00
+2727   3400~                    STA     MOVPEN
+2728   3400~                    STA     PROTY
+2729   3400~                    STA     TFROM
+2730   3400~                    LDA     LEVEL
+2731   3400~                    BNE     VTI1
+2732   3400~                    LDA     #$02         ;start at level 2 (BUDGET 8)
+2733   3400~                    STA     LEVEL
+2734   3400~            VTI1    LDX     LEVEL
+2735   3400~                    JMP     SETLEV
+2736   3400~            ;
+2737   3400~            ;----------------------------------------------------------------------
+2738   3400~            ; INPUT: the move is typed as e2e4 in ENTBUF, ENTN counts the keys
+2739   3400~            ;----------------------------------------------------------------------
+2740   3400~            ;
+2741   3400~            INPUT   CMP     #$08         ;BS
+2742   3400~                    BEQ     IN0
+2743   3400~                    CMP     #$5F         ;DEL (changed by VKEY)
+2744   3400~                    BEQ     IN0
+2745   3400~                    CMP     #$1B         ;ESC
+2746   3400~                    BNE     IN1
+2747   3400~            IN0     LDX     ENTN
+2748   3400~                    BEQ     IN9
+2749   3400~                    DEC     ENTN
+2750   3400~                    JMP     INOK
+2751   3400~            IN1     LDX     ENTN
+2752   3400~                    CPX     #$04         ;a whole move typed: start again
+2753   3400~                    BNE     IN2
+2754   3400~                    LDX     #$00
+2755   3400~            IN2     STA     TMPV
+2756   3400~                    TXA
+2757   3400~                    AND     #$01
+2758   3400~                    BNE     IN3
+2759   3400~                    LDA     TMPV         ;a letter A-H
+2760   3400~                    CMP     #'A'
+2761   3400~                    BCC     IN9
+2762   3400~                    CMP     #'I'
+2763   3400~                    BCS     IN9
+2764   3400~                    BCC     IN4
+2765   3400~            IN3     LDA     TMPV         ;a digit 1-8
+2766   3400~                    CMP     #'1'
+2767   3400~                    BCC     IN9
+2768   3400~                    CMP     #'9'
+2769   3400~                    BCS     IN9
+2770   3400~            IN4     STA     ENTBUF,X
+2771   3400~                    INX
+2772   3400~                    STX     ENTN
+2773   3400~            INOK    LDA     VSTAT       ;"not possible" goes away
+2774   3400~                    CMP     #STILL-STTAB
+2775   3400~                    BNE     INOK1
+2776   3400~                    LDA     #$00
+2777   3400~                    STA     VSTAT
+2778   3400~                    JSR     SHOWST
+2779   3400~            INOK1   JMP     VMKEY
+2780   3400~            IN9     JMP     BADKEY
+2781   3400~            ;
+2782   3400~            ;----------------------------------------------------------------------
+2783   3400~            ; ENTER: RETURN, check the player's move and give it to the engine
+2784   3400~            ;----------------------------------------------------------------------
+2785   3400~            ;
+2786   3400~            ENTER   LDA     ENTN
+2787   3400~                    CMP     #$04
+2788   3400~                    BNE     IN9
+2789   3400~                    LDX     #$00         ;from square
+2790   3400~                    JSR     TYPSQ
+2791   3400~                    STA     TFROM
+2792   3400~                    LDX     #$02         ;to square
+2793   3400~                    JSR     TYPSQ
+2794   3400~                    STA     TTO
+2795   3400~                    LDX     #$00         ;in the list of legal moves?
+2796   3400~            EN1     CPX     MLN
+2797   3400~                    BCS     EN9
+2798   3400~                    LDA     MLF,X
+2799   3400~                    CMP     TFROM
+2800   3400~                    BNE     EN2
+2801   3400~                    LDA     MLT,X
+2802   3400~                    CMP     TTO
+2803   3400~                    BNE     EN2
+2804   3400~                    LDA     MLOK,X
+2805   3400~                    BNE     EN3
+2806   3400~            EN2     INX
+2807   3400~                    BNE     EN1
+2808   3400~            EN9     LDA     #STILL-STTAB ;not possible
+2809   3400~                    STA     VSTAT
+2810   3400~                    LDA     #$00
+2811   3400~                    STA     ENTN
+2812   3400~                    LDA     #$07
+2813   3400~                    JSR     COUT
+2814   3400~                    JMP     VTMAIN
+2815   3400~            EN3     LDA     #$00
+2816   3400~                    STA     PROTY
+2817   3400~                    LDY     TFROM        ;a pawn to the last rank?
+2818   3400~                    LDA     BORD,Y
+2819   3400~                    AND     #$07
+2820   3400~                    CMP     #$02
+2821   3400~                    BCS     EN5
+2822   3400~                    LDA     TTO
+2823   3400~                    CMP     #$08
+2824   3400~                    BCC     EN4
+2825   3400~                    CMP     #$38
+2826   3400~                    BCC     EN5
+2827   3400~            EN4     LDA     #STPRO-STTAB ;ask for the piece
+2828   3400~                    STA     VSTAT
+2829   3400~                    JSR     SHOWST
+2830   3400~            EN4A    JSR     VKEY
+2831   3400~                    LDX     #$03
+2832   3400~            EN4B    CMP     PROKEY,X
+2833   3400~                    BEQ     EN4C
+2834   3400~                    DEX
+2835   3400~                    BPL     EN4B
+2836   3400~                    LDA     #$07         ;not Q R B N: BEL
+2837   3400~                    JSR     COUT
+2838   3400~                    JMP     EN4A
+2839   3400~            EN4C    LDA     PROTYP,X     ;the engine makes a queen, the others
+2840   3400~                    STA     PROTY        ;are put on the board afterwards
+2841   3400~                    LDA     TTO
+2842   3400~                    STA     PROSQ
+2843   3400~            EN5     LDA     #$00
+2844   3400~                    STA     VSTAT
+2845   3400~                    JSR     SHOWST
+2846   3400~                    LDA     #$01
+2847   3400~                    STA     MOVPEN       ;the player moves
+2848   3400~                    LDA     TFROM
+2849   3400~                    STA     ZET
+2850   3400~                    LDA     TTO
+2851   3400~                    STA     ZET+1
+2852   3400~                    RTS                  ;back to ERLP, the engine checks it again
+2853   3400~            ;
+2854   3400~            ;  PROPAT: put the promoted piece on the board (the engine made a queen)
+2855   3400~            ;
+2856   3400~            PROPAT  LDA     PROTY
+2857   3400~                    BEQ     PP2
+2858   3400~                    LDX     PROSQ
+2859   3400~                    LDA     BORD,X
+2860   3400~                    AND     #$08         ;the colour
+2861   3400~                    ORA     PROTY
+2862   3400~                    STA     BORD,X
+2863   3400~                    LDA     #$00
+2864   3400~                    STA     PROTY
+2865   3400~            PP2     RTS
+2866   3400~            ;
+2867   3400~            ;----------------------------------------------------------------------
+2868   3400~            ; LASTMV: remember the move the engine just made (SV, TV), for the
+2869   3400~            ; player or for the engine
+2870   3400~            ;----------------------------------------------------------------------
+2871   3400~            ;
+2872   3400~            LASTMV  LDA     MOVPEN
+2873   3400~                    BEQ     LM9
+2874   3400~                    LDX     #$00
+2875   3400~                    STX     MOVPEN
+2876   3400~                    LDY     TV
+2877   3400~                    CPY     #$FF
+2878   3400~                    BEQ     LM9
+2879   3400~                    CMP     #$01         ;the player's move?
+2880   3400~                    BEQ     LM1
+2881   3400~                    LDX     #$03         ;the engine's move
+2882   3400~            LM1     LDA     SV
+2883   3400~                    AND     #$7F
+2884   3400~                    STA     LPF,X
+2885   3400~                    TYA
+2886   3400~                    AND     #$7F
+2887   3400~                    STA     LPT,X
+2888   3400~                    TAY
+2889   3400~                    LDA     BORD,Y
+2890   3400~                    STA     LPP,X
+2891   3400~            LM9     RTS
+2892   3400~            ;
+2893   3400~            ;----------------------------------------------------------------------
+2894   3400~            ; VTEND: the engine says the game is over (should not happen, the
+2895   3400~            ; screen knows it first). VTERR: the engine refused the move
+2896   3400~            ;----------------------------------------------------------------------
+2897   3400~            ;
+2898   3400~            VTEND   LDX     #$FF
+2899   3400~                    TXS
+2900   3400~                    LDA     #STEND-STTAB
+2901   3400~            VTE1    STA     VSTAT
+2902   3400~                    LDA     #$01
+2903   3400~                    STA     VMODE
+2904   3400~                    LDA     #$00
+2905   3400~                    STA     MOVPEN
+2906   3400~                    JMP     VTMAIN
+2907   3400~            ;
+2908   3400~            VTERR   LDX     #$FF
+2909   3400~                    TXS
+2910   3400~                    LDA     #$00
+2911   3400~                    STA     MOVPEN
+2912   3400~                    STA     PROTY
+2913   3400~                    LDA     #STILL-STTAB
+2914   3400~                    STA     KEEPST
+2915   3400~                    JMP     ERLP
+2916   3400~            ;
+2917   3400~            ;----------------------------------------------------------------------
+2918   3400~            ; VTSTAT: replaces STATUS, the engine shows what it thinks about
+2919   3400~            ;----------------------------------------------------------------------
+2920   3400~            ;
+2921   3400~            VTSTAT  LDA     #ROWTHK
+2922   3400~                    JSR     VALPOS
+2923   3400~                    LDA     IPTR         ;the move it looks at
+2924   3400~                    JSR     SQOUT
+2925   3400~                    LDA     #'-'
+2926   3400~                    JSR     COUT
+2927   3400~                    LDA     BPTR
+2928   3400~                    JSR     SQOUT
+2929   3400~                    LDX     #TXBEST-STRS
+2930   3400~                    JSR     PUTS
+2931   3400~                    LDA     ZET          ;the best move so far
+2932   3400~                    CMP     #$40
+2933   3400~                    BCS     VS1
+2934   3400~                    JSR     SQOUT
+2935   3400~                    LDA     #'-'
+2936   3400~                    JSR     COUT
+2937   3400~                    LDA     ZET+1
+2938   3400~                    JSR     SQOUT
+2939   3400~                    JMP     VS2
+2940   3400~            VS1     LDX     #TXNONE-STRS
+2941   3400~                    JSR     PUTS
+2942   3400~            VS2     LDA     #ROWKEY      ;the spinner
+2943   3400~                    JSR     VALPOS
+2944   3400~                    INC     SPIN
+2945   3400~                    LDA     SPIN
+2946   3400~                    AND     #$03
+2947   3400~                    TAX
+2948   3400~                    LDA     SPINCH,X
+2949   3400~                    JMP     COUT
+2950   3400~            ;
+2951   3400~            ;----------------------------------------------------------------------
+2952   3400~            ; THE RULES: the legal moves of the side to move (KLEUR)
+2953   3400~            ;----------------------------------------------------------------------
+2954   3400~            ;
+2955   3400~            ;  ENDCHK: make the list MLF, MLT, MLM of the moves, mark the legal ones
+2956   3400~            ;  in MLOK and count them in NLEGAL. INCHK: <> 0 when in check
+2957   3400~            ;
+2958   3400~            ENDCHK  JSR     GENLST
+2959   3400~                    JSR     WISSEL       ;in check: the other side can take
+2960   3400~                    JSR     KCHK         ;the king
+2961   3400~                    STA     INCHK
+2962   3400~                    JSR     WISSEL
+2963   3400~                    LDA     #$00
+2964   3400~                    STA     NLEGAL
+2965   3400~                    STA     MLI
+2966   3400~            EC1     LDX     MLI
+2967   3400~                    CPX     MLN
+2968   3400~                    BCS     EC9
+2969   3400~                    JSR     TRYMV
+2970   3400~                    LDX     MLI
+2971   3400~                    STA     MLOK,X
+2972   3400~                    CLC
+2973   3400~                    ADC     NLEGAL
+2974   3400~                    STA     NLEGAL
+2975   3400~                    INC     MLI
+2976   3400~                    BNE     EC1
+2977   3400~            EC9     RTS
+2978   3400~            ;
+2979   3400~            ;  GENLST: all moves of KLEUR with the move generator of the engine
+2980   3400~            ;
+2981   3400~            GENLST  LDA     #$00
+2982   3400~                    STA     MLN
+2983   3400~                    LDA     #(GENP&$FF)
+2984   3400~                    LDX     #(GENP/256)
+2985   3400~            ;
+2986   3400~            ;  SCANP: SCAN2 with PROCES = A, X for all pieces of KLEUR
+2987   3400~            ;
+2988   3400~            SCANP   STA     PROCES
+2989   3400~                    STX     PROCES+1
+2990   3400~                    LDA     #$00
+2991   3400~                    STA     MVELD        ;start at the first square
+2992   3400~                    STA     EXTRA        ;castling allowed
+2993   3400~                    LDA     #$01         ;ZETTEN <> 0: no mate test in SCAN2
+2994   3400~                    STA     ZETTEN
+2995   3400~                    JMP     SCAN2
+2996   3400~            ;
+2997   3400~            GENP1   LDX     MLN          ;PROCES: put the move in the list
+2998   3400~                    CPX     #MAXML
+2999   3400~                    BCS     GP1
+3000   3400~                    LDA     IPTR
+3001   3400~                    STA     MLF,X
+3002   3400~                    LDA     BPTR
+3003   3400~                    STA     MLT,X
+3004   3400~                    LDA     MODE
+3005   3400~                    STA     MLM,X
+3006   3400~                    INC     MLN
+3007   3400~            GP1     INC     ZETTEN
+3008   3400~                    RTS
+3009   3400~            ;
+3010   3400~            ;  KCHK: A = 1 when KLEUR can take a king
+3011   3400~            ;
+3012   3400~            KCHK    LDA     #$00
+3013   3400~                    STA     KFND
+3014   3400~                    LDA     #(KPRC&$FF)
+3015   3400~                    LDX     #(KPRC/256)
+3016   3400~                    JSR     SCANP
+3017   3400~                    LDA     KFND
+3018   3400~                    RTS
+3019   3400~            ;
+3020   3400~            KPRC1   LDA     TOSTUK       ;PROCES: a king on the to square?
+3021   3400~                    AND     #$07
+3022   3400~                    CMP     #$06
+3023   3400~                    BNE     KP1A
+3024   3400~                    LDA     #$01
+3025   3400~                    STA     KFND
+3026   3400~            KP1A    INC     ZETTEN
+3027   3400~                    RTS
+3028   3400~            ;
+3029   3400~            ;  TRYMV: is move X of the list legal? A = 1 when it is. The move is
+3030   3400~            ;  made with DOEZET, the other side may not take the king, then it is
+3031   3400~            ;  taken back with ONTDOE. Castling: not out of or through check
+3032   3400~            ;
+3033   3400~            TRYMV   LDA     MLF,X
+3034   3400~                    STA     IPTR
+3035   3400~                    STA     SIPTR
+3036   3400~                    LDA     MLT,X
+3037   3400~                    STA     BPTR
+3038   3400~                    STA     SBPTR
+3039   3400~                    LDA     MLM,X
+3040   3400~                    STA     MODE
+3041   3400~                    STA     SMODE
+3042   3400~                    LDY     IPTR
+3043   3400~                    LDA     BORD,Y
+3044   3400~                    STA     STUK
+3045   3400~                    STA     SSTUK
+3046   3400~                    LDY     BPTR
+3047   3400~                    LDA     BORD,Y
+3048   3400~                    STA     TOSTUK
+3049   3400~                    STA     STOST
+3050   3400~                    LDA     MODE         ;castling?
+3051   3400~                    BPL     TM2
+3052   3400~                    AND     #$08
+3053   3400~                    BNE     TM2
+3054   3400~                    LDA     INCHK        ;not out of check
+3055   3400~                    BNE     TMNO
+3056   3400~                    LDA     IPTR         ;not through check: the king on the
+3057   3400~                    CLC                  ;square between
+3058   3400~                    ADC     BPTR
+3059   3400~                    LSR     A
+3060   3400~                    STA     TMID
+3061   3400~                    TAY
+3062   3400~                    LDA     SSTUK
+3063   3400~                    STA     BORD,Y
+3064   3400~                    LDY     SIPTR
+3065   3400~                    LDA     #$00
+3066   3400~                    STA     BORD,Y
+3067   3400~                    JSR     WISSEL
+3068   3400~                    JSR     KCHK
+3069   3400~                    PHA
+3070   3400~                    JSR     WISSEL
+3071   3400~                    LDY     TMID
+3072   3400~                    LDA     #$00
+3073   3400~                    STA     BORD,Y
+3074   3400~                    LDY     SIPTR
+3075   3400~                    LDA     SSTUK
+3076   3400~                    STA     BORD,Y
+3077   3400~                    PLA
+3078   3400~                    BNE     TMNO
+3079   3400~                    JSR     RESTMV       ;KCHK changed the move
+3080   3400~            TM2     JSR     DOEZET       ;make the move
+3081   3400~                    JSR     KCHK         ;can the other side take the king?
+3082   3400~                    STA     TMOK
+3083   3400~                    JSR     RESTMV
+3084   3400~                    JSR     ONTDOE       ;take the move back
+3085   3400~                    LDA     TMOK
+3086   3400~                    EOR     #$01
+3087   3400~                    RTS
+3088   3400~            TMNO    LDA     #$00
+3089   3400~                    RTS
+3090   3400~            ;
+3091   3400~            ;  RESTMV: the move of TRYMV back in IPTR, BPTR, MODE, STUK, TOSTUK
+3092   3400~            ;  (the move generator changes them)
+3093   3400~            ;
+3094   3400~            RESTMV  LDA     SIPTR
+3095   3400~                    STA     IPTR
+3096   3400~                    LDA     SBPTR
+3097   3400~                    STA     BPTR
+3098   3400~                    LDA     SMODE
+3099   3400~                    STA     MODE
+3100   3400~                    LDA     SSTUK
+3101   3400~                    STA     STUK
+3102   3400~                    LDA     STOST
+3103   3400~                    STA     TOSTUK
+3104   3400~                    RTS
+3105   3400~            ;
+3106   3400~            ;----------------------------------------------------------------------
+3107   3400~            ; SETLEV: level X (1-4) gives BUDGET 6, 8, 10 or 12 (SPEED)
+3108   3400~            ;----------------------------------------------------------------------
+3109   3400~            ;
+3110   3400~            SETLEV  STX     LEVEL
+3111   3400~                    LDA     LEVBUD-1,X
+3112   3400~                    STA     SPEED+1
+3113   3400~                    RTS
+3114   3400~            ;
+3115   3400~            ;----------------------------------------------------------------------
+3116   3400~            ; Squares: engine square = 8 * (8 - rank) + file, a8 = 0, h1 = 63
+3117   3400~            ;----------------------------------------------------------------------
+3118   3400~            ;
+3119   3400~            ;  TYPSQ: the square typed at ENTBUF+X
+3120   3400~            ;
+3121   3400~            TYPSQ   LDA     #'8'
+3122   3400~                    SEC
+3123   3400~                    SBC     ENTBUF+1,X   ;8 - rank
+3124   3400~                    ASL     A
+3125   3400~                    ASL     A
+3126   3400~                    ASL     A
+3127   3400~                    STA     TMPV
+3128   3400~                    LDA     ENTBUF,X     ;file
+3129   3400~                    SEC
+3130   3400~                    SBC     #'A'
+3131   3400~                    ORA     TMPV
+3132   3400~                    RTS
+3133   3400~            ;
+3134   3400~            ;  SQOUT: print square A, e.g. "e4"
+3135   3400~            ;
+3136   3400~            SQOUT   PHA
+3137   3400~                    AND     #$07
+3138   3400~                    CLC
+3139   3400~                    ADC     #'a'
+3140   3400~                    JSR     COUT
+3141   3400~                    PLA
+3142   3400~                    LSR     A
+3143   3400~                    LSR     A
+3144   3400~                    LSR     A
+3145   3400~                    AND     #$07
+3146   3400~                    EOR     #$07
+3147   3400~                    CLC
+3148   3400~                    ADC     #'1'
+3149   3400~                    JMP     COUT
+3150   3400~            ;
+3151   3400~            ;----------------------------------------------------------------------
+3152   3400~            ; THE SCREEN
+3153   3400~            ;
+3154   3400~            ;      a    b    c    d    e    f    g    h       USURPATOR II
+3155   3400~            ;  8   BR   BN   BB   BQ   BK   BB   BN   BR  8   H.G. Muller
+3156   3400~            ;   ..                                            KIM-1 VT100 version
+3157   3400~            ;  1   WR   WN   WB   WQ   WK   WB   WN   WR  1   You   : White
+3158   3400~            ;      a    b    c    d    e    f    g    h       Level : 3
+3159   3400~            ;                                                 You   : Pawn   e2-e4
+3160   3400~            ; Dark squares in reverse video (solid), the      I move: Pawn   e7-e5
+3161   3400~            ; pieces as colour and letter (WP, BK), the
+3162   3400~            ; player's side at the bottom                     Move  : 2
+3163   3400~            ;                                                 Think : e7-e5 best d7-d5
+3164   3400~            ;                                                 Key   > _
+3165   3400~            ;                                                 status, help lines
+3166   3400~            ;----------------------------------------------------------------------
+3167   3400~            ;
+3168   3400~            ;  SCRINI: clear the screen and draw everything that does not change
+3169   3400~            ;
+3170   3400~            SCRINI  LDX     #SCLS-STRS
+3171   3400~                    JSR     PUTS
+3172   3400~                    JSR     PRTXT
+3173   3400~                    LDY     #$00         ;the second line of the squares
+3174   3400~            SI1     TYA
+3175   3400~                    ASL     A
+3176   3400~                    ADC     #BROW+1
+3177   3400~                    STA     CURY
+3178   3400~                    LDA     #BCOL
+3179   3400~                    STA     CURX
+3180   3400~                    JSR     GOTO
+3181   3400~                    LDA     #$00
+3182   3400~                    STA     IDX
+3183   3400~            SI2     TYA                  ;dark: row + column odd
+3184   3400~                    EOR     IDX
+3185   3400~                    AND     #$01
+3186   3400~                    STA     SQ
+3187   3400~                    BEQ     SI3
+3188   3400~                    LDX     #SREV-STRS   ;dark: reverse video
+3189   3400~                    JSR     PUTS
+3190   3400~            SI3     LDX     #$05         ;5 wide
+3191   3400~            SI4     JSR     SPACE
+3192   3400~                    DEX
+3193   3400~                    BNE     SI4
+3194   3400~                    LDA     SQ
+3195   3400~                    BEQ     SI5
+3196   3400~                    LDX     #SNORM-STRS  ;back to normal video
+3197   3400~                    JSR     PUTS
+3198   3400~            SI5     INC     IDX
+3199   3400~                    LDA     IDX
+3200   3400~                    CMP     #$08
+3201   3400~                    BNE     SI2
+3202   3400~                    INY
+3203   3400~                    CPY     #$08
+3204   3400~                    BNE     SI1
+3205   3400~                    LDA     #$FF         ;all squares must be drawn
+3206   3400~                    LDX     #$3F
+3207   3400~            SI6     STA     SHADOW,X
+3208   3400~                    DEX
+3209   3400~                    BPL     SI6
+3210   3400~                    JMP     LABELS
+3211   3400~            ;
+3212   3400~            ;  SHOWB: draw the squares that changed
+3213   3400~            ;
+3214   3400~            SHOWB   LDY     #$3F
+3215   3400~            SB1     STY     IDX          ;screen square to engine square
+3216   3400~                    TYA
+3217   3400~                    LDX     PSIDE
+3218   3400~                    BNE     SB2
+3219   3400~                    EOR     #$3F         ;player black: h1 top left
+3220   3400~            SB2     TAX
+3221   3400~                    LDA     BORD,X
+3222   3400~                    BEQ     SB5
+3223   3400~                    PHA                  ;piece letter and colour
+3224   3400~                    AND     #$07
+3225   3400~                    TAX
+3226   3400~                    PLA
+3227   3400~                    AND     #$08         ;bit 3: white
+3228   3400~                    ASL     A
+3229   3400~                    ASL     A
+3230   3400~                    ASL     A
+3231   3400~                    ASL     A            ;bit 7: white
+3232   3400~                    ORA     PLET,X
+3233   3400~            SB5     LDY     IDX
+3234   3400~                    CMP     SHADOW,Y
+3235   3400~                    BEQ     SB6
+3236   3400~                    STA     SHADOW,Y
+3237   3400~                    STA     PIECE2
+3238   3400~                    JSR     DRAWSQ
+3239   3400~                    LDY     IDX
+3240   3400~            SB6     DEY
+3241   3400~                    BPL     SB1
+3242   3400~                    RTS
+3243   3400~            ;
+3244   3400~            ;  DRAWSQ: draw the first line of screen square IDX with PIECE2
+3245   3400~            ;
+3246   3400~            DRAWSQ  LDA     IDX          ;row = BROW + 2 * row of squares
+3247   3400~                    LSR     A
+3248   3400~                    LSR     A
+3249   3400~                    LSR     A
+3250   3400~                    STA     SQ
+3251   3400~                    ASL     A
+3252   3400~                    ADC     #BROW
+3253   3400~                    STA     CURY
+3254   3400~                    LDA     IDX          ;column = BCOL + 5 * column
+3255   3400~                    AND     #$07
+3256   3400~                    STA     CURX
+3257   3400~                    ASL     A
+3258   3400~                    ASL     A
+3259   3400~                    ADC     CURX
+3260   3400~                    ADC     #BCOL
+3261   3400~                    STA     CURX
+3262   3400~                    JSR     GOTO
+3263   3400~                    LDA     IDX          ;dark: row + column odd
+3264   3400~                    EOR     SQ
+3265   3400~                    AND     #$01
+3266   3400~                    STA     TMPV    
+3267   3400~                    BEQ     DS0
+3268   3400~                    LDX     #SREV-STRS   ;dark: reverse video
+3269   3400~                    JSR     PUTS
+3270   3400~            DS0     JSR     SPACE
+3271   3400~                    JSR     SPACE
+3272   3400~                    LDA     PIECE2       ;empty?
+3273   3400~                    BEQ     DS4
+3274   3400~                    LDA     #'B'         ;colour: W or B
+3275   3400~                    BIT     PIECE2
+3276   3400~                    BPL     DS1
+3277   3400~                    LDA     #'W'
+3278   3400~            DS1     JSR     COUT
+3279   3400~                    LDA     PIECE2       ;piece letter
+3280   3400~                    AND     #$7F
+3281   3400~                    JSR     COUT
+3282   3400~                    JMP     DS5
+3283   3400~            DS4     JSR     SPACE
+3284   3400~                    JSR     SPACE
+3285   3400~            DS5     JSR     SPACE
+3286   3400~                    LDA     TMPV         ;back to normal video
+3287   3400~                    BEQ     DS6
+3288   3400~                    LDX     #SNORM-STRS
+3289   3400~                    JMP     PUTS
+3290   3400~            DS6     RTS
+3291   3400~            ;
+3292   3400~            ;  LABELS: file letters and rank digits, the colour of the player
+3293   3400~            ;
+3294   3400~            LABELS  LDA     #BROW-1
+3295   3400~                    JSR     LB1
+3296   3400~                    LDA     #BROW+16
+3297   3400~                    JSR     LB1
+3298   3400~                    LDA     #BCOL-2
+3299   3400~                    JSR     LB4
+3300   3400~                    LDA     #BCOL+41
+3301   3400~                    JSR     LB4
+3302   3400~                    LDA     #ROWYOU
+3303   3400~                    JSR     VALPOS
+3304   3400~                    LDX     #$00
+3305   3400~                    LDA     PSIDE
+3306   3400~                    BNE     LB0
+3307   3400~                    LDX     #$05
+3308   3400~            LB0     LDY     #$05
+3309   3400~            LB01    LDA     COLTXT,X
+3310   3400~                    JSR     COUT
+3311   3400~                    INX
+3312   3400~                    DEY
+3313   3400~                    BNE     LB01
+3314   3400~                    RTS
+3315   3400~            LB1     STA     CURY
+3316   3400~                    LDA     #BCOL+2
+3317   3400~                    STA     CURX
+3318   3400~                    LDY     #$00
+3319   3400~            LB2     JSR     GOTO
+3320   3400~                    TYA
+3321   3400~                    LDX     PSIDE
+3322   3400~                    BNE     LB3
+3323   3400~                    EOR     #$07
+3324   3400~            LB3     CLC
+3325   3400~                    ADC     #'a'
+3326   3400~                    JSR     COUT
+3327   3400~                    LDA     CURX
+3328   3400~                    CLC
+3329   3400~                    ADC     #$05
+3330   3400~                    STA     CURX
+3331   3400~                    INY
+3332   3400~                    CPY     #$08
+3333   3400~                    BNE     LB2
+3334   3400~                    RTS
+3335   3400~            LB4     STA     CURX
+3336   3400~                    LDA     #BROW
+3337   3400~                    STA     CURY
+3338   3400~                    LDY     #$00
+3339   3400~            LB5     JSR     GOTO
+3340   3400~                    TYA
+3341   3400~                    LDX     PSIDE
+3342   3400~                    BEQ     LB6
+3343   3400~                    EOR     #$07
+3344   3400~            LB6     CLC
+3345   3400~                    ADC     #'1'
+3346   3400~                    JSR     COUT
+3347   3400~                    INC     CURY
+3348   3400~                    INC     CURY
+3349   3400~                    INY
+3350   3400~                    CPY     #$08
+3351   3400~                    BNE     LB5
+3352   3400~                    RTS
+3353   3400~            ;
+3354   3400~            ;  SHOWP: the panel
+3355   3400~            ;
+3356   3400~            SHOWP   LDA     #ROWYOU+1    ;level
+3357   3400~                    JSR     VALPOS
+3358   3400~                    LDA     LEVEL
+3359   3400~                    ORA     #'0'
+3360   3400~                    JSR     COUT
+3361   3400~                    LDA     #ROWLAS      ;the player's last move
+3362   3400~                    JSR     VALPOS
+3363   3400~                    LDX     #$00
+3364   3400~                    JSR     SHOWMV
+3365   3400~                    LDA     #ROWLAS+1    ;the move of the engine
+3366   3400~                    JSR     VALPOS
+3367   3400~                    LDX     #$03
+3368   3400~                    JSR     SHOWMV
+3369   3400~                    LDA     #ROWMOV      ;move number: NR / 2
+3370   3400~                    JSR     VALPOS
+3371   3400~                    LDA     NR
+3372   3400~                    LSR     A
+3373   3400~                    JSR     DEC3
+3374   3400~                    JSR     SPACE
+3375   3400~                    LDA     #ROWTHK      ;clear "Think"
+3376   3400~                    JSR     VALPOS
+3377   3400~                    LDY     #19
+3378   3400~            SPC1     JSR     SPACE
+3379   3400~                    DEY
+3380   3400~                    BNE     SPC1
+3381   3400~            ;
+3382   3400~            ;  SHOWST: the status text
+3383   3400~            ;
+3384   3400~            SHOWST  LDA     #PCOL
+3385   3400~                    STA     CURX
+3386   3400~                    LDA     #ROWST
+3387   3400~                    STA     CURY
+3388   3400~                    JSR     GOTO
+3389   3400~                    LDX     VSTAT
+3390   3400~                    LDY     #27          ;27 long
+3391   3400~            SST1     LDA     STTAB,X
+3392   3400~                    BEQ     SST2
+3393   3400~                    INX
+3394   3400~                    BNE     SST3
+3395   3400~            SST2     LDA     #' '
+3396   3400~            SST3     JSR     COUT
+3397   3400~                    DEY
+3398   3400~                    BNE     SST1
+3399   3400~                    RTS
+3400   3400~            ;
+3401   3400~            ;  SHOWMV: show move X (0 player, 3 engine) e.g. "Knight g1-f3"
+3402   3400~            ;
+3403   3400~            SHOWMV  LDA     LPF,X
+3404   3400~                    BMI     SM3
+3405   3400~                    STX     TMPX
+3406   3400~                    LDA     LPP,X        ;piece name, 6 long
+3407   3400~                    AND     #$07
+3408   3400~                    TAX
+3409   3400~                    LDA     PNIDX,X
+3410   3400~                    TAX
+3411   3400~                    LDY     #$06
+3412   3400~            SM2     LDA     PNAME,X
+3413   3400~                    JSR     COUT
+3414   3400~                    INX
+3415   3400~                    DEY
+3416   3400~                    BNE     SM2
+3417   3400~                    JSR     SPACE
+3418   3400~                    LDX     TMPX
+3419   3400~                    LDA     LPF,X
+3420   3400~                    JSR     SQOUT
+3421   3400~                    LDA     #'-'
+3422   3400~                    JSR     COUT
+3423   3400~                    LDX     TMPX
+3424   3400~                    LDA     LPT,X
+3425   3400~                    JSR     SQOUT
+3426   3400~                    JMP     SPACE
+3427   3400~            SM3     LDY     #13          ;no move: spaces
+3428   3400~            SM4     JSR     SPACE
+3429   3400~                    DEY
+3430   3400~                    BNE     SM4
+3431   3400~                    RTS
+3432   3400~            ;
+3433   3400~            ;  UPMOVE: show the move being typed at "You"
+3434   3400~            ;
+3435   3400~            UPMOVE  LDA     ENTN
+3436   3400~                    BNE     UM0
+3437   3400~                    LDA     TYPED        ;all keys gone: the last move again
+3438   3400~                    BEQ     UM4
+3439   3400~                    LDA     #$00
+3440   3400~                    STA     TYPED
+3441   3400~                    LDA     #ROWLAS
+3442   3400~                    JSR     VALPOS
+3443   3400~                    LDX     #$00
+3444   3400~                    JMP     SHOWMV
+3445   3400~            UM0     STA     TYPED
+3446   3400~                    LDA     #ROWLAS
+3447   3400~                    JSR     VALPOS
+3448   3400~                    LDX     #13
+3449   3400~            UM1     JSR     SPACE
+3450   3400~                    DEX
+3451   3400~                    BNE     UM1
+3452   3400~                    LDA     #ROWLAS
+3453   3400~                    JSR     VALPOS
+3454   3400~                    LDY     #$00
+3455   3400~            UM2     CPY     ENTN
+3456   3400~                    BEQ     UM4
+3457   3400~                    LDA     ENTBUF,Y
+3458   3400~                    ORA     #$20         ;lower case
+3459   3400~                    JSR     COUT
+3460   3400~                    CPY     #$01
+3461   3400~                    BNE     UM3
+3462   3400~                    LDA     #'-'
+3463   3400~                    JSR     COUT
+3464   3400~            UM3     INY
+3465   3400~                    BNE     UM2
+3466   3400~            UM4     RTS
+3467   3400~            ;
+3468   3400~            ;  VALPOS: cursor to the value in row A of the panel, keeps X and Y
+3469   3400~            ;
+3470   3400~            VALPOS  STA     CURY
+3471   3400~                    LDA     #VALX
+3472   3400~                    STA     CURX
+3473   3400~                    JMP     GOTO
+3474   3400~            ;
+3475   3400~            ;  VKEY: wait for a key at the key prompt (the KIM-1 echoes it),
+3476   3400~            ;  lower case to upper case
+3477   3400~            ;
+3478   3400~            VKEY    LDA     #ROWKEY
+3479   3400~                    JSR     VALPOS
+3480   3400~                    JSR     SPACE
+3481   3400~                    JSR     GOTO
+3482   3400~                    LDX     #SCURON-STRS
+3483   3400~                    JSR     PUTS
+3484   3400~                    JSR     GETCH
+3485   3400~                    AND     #$7F
+3486   3400~                    CMP     #'a'
+3487   3400~                    BCC     VK1
+3488   3400~                    AND     #$DF
+3489   3400~            VK1     RTS
+3490   3400~            ;
+3491   3400~            ;  GOTO: cursor to CURX, CURY: ESC [ row ; col H. Keeps X and Y
+3492   3400~            ;
+3493   3400~            GOTO    STX     SAVX
+3494   3400~                    LDA     #$1B
+3495   3400~                    JSR     COUT
+3496   3400~                    LDA     #'['
+3497   3400~                    JSR     COUT
+3498   3400~                    LDA     CURY
+3499   3400~                    JSR     DECOUT
+3500   3400~                    LDA     #$3B         ;";"
+3501   3400~                    JSR     COUT
+3502   3400~                    LDA     CURX
+3503   3400~                    JSR     DECOUT
+3504   3400~                    LDA     #'H'
+3505   3400~                    JSR     COUT
+3506   3400~                    LDX     SAVX
+3507   3400~                    RTS
+3508   3400~            ;
+3509   3400~            ;  DEC3: print A (0-199) in decimal, changes X
+3510   3400~            ;
+3511   3400~            DEC3    CMP     #100
+3512   3400~                    BCC     DECOUT
+3513   3400~                    SBC     #100
+3514   3400~                    PHA
+3515   3400~                    LDA     #'1'
+3516   3400~                    JSR     COUT
+3517   3400~                    PLA
+3518   3400~                    LDX     #$2F         ;two digits, also a leading 0
+3519   3400~                    SEC
+3520   3400~            DEC3A   INX
+3521   3400~                    SBC     #10
+3522   3400~                    BCS     DEC3A
+3523   3400~                    ADC     #$3A
+3524   3400~                    PHA
+3525   3400~                    TXA
+3526   3400~                    JSR     COUT
+3527   3400~                    PLA
+3528   3400~                    JMP     COUT
+3529   3400~            ;
+3530   3400~            ;  DECOUT: print A (0-99) in decimal, changes X
+3531   3400~            ;
+3532   3400~            DECOUT  LDX     #$2F
+3533   3400~                    SEC
+3534   3400~            DEC1    INX
+3535   3400~                    SBC     #10
+3536   3400~                    BCS     DEC1
+3537   3400~                    ADC     #$3A
+3538   3400~                    PHA
+3539   3400~                    TXA
+3540   3400~                    CMP     #'0'
+3541   3400~                    BEQ     DEC2
+3542   3400~                    JSR     COUT
+3543   3400~            DEC2    PLA
+3544   3400~            ;
+3545   3400~            ;  COUT: print A with OUTCH, keeps A, X and Y
+3546   3400~            ;
+3547   3400~            COUT    PHA
+3548   3400~                    STX     IOX
+3549   3400~                    STY     IOY
+3550   3400~                    JSR     OUTCH
+3551   3400~                    LDX     IOX
+3552   3400~                    LDY     IOY
+3553   3400~                    PLA
+3554   3400~                    RTS
+3555   3400~            ;
+3556   3400~            SPACE   LDA     #' '
+3557   3400~                    JMP     COUT
+3558   3400~            ;
+3559   3400~            ;  PUTS: print the string at STRS+X up to $00, changes X
+3560   3400~            ;
+3561   3400~            PUTS    LDA     STRS,X
+3562   3400~                    BEQ     PUTS1
+3563   3400~                    JSR     COUT
+3564   3400~                    INX
+3565   3400~                    BNE     PUTS
+3566   3400~            PUTS1   RTS
+3567   3400~            ;
+3568   3400~            ;  PRTXT: print the texts: column, row, text, $00 ... $FF
+3569   3400~            ;
+3570   3400~            PRTXT   LDA     #TEXTS&$FF
+3571   3400~                    STA     VPTR
+3572   3400~                    LDA     #TEXTS/256
+3573   3400~                    STA     VPTR+1
+3574   3400~                    LDY     #$00
+3575   3400~            PTX1     LDA     (VPTR),Y
+3576   3400~                    BMI     PTX4
+3577   3400~                    STA     CURX
+3578   3400~                    JSR     INCPTR
+3579   3400~                    LDA     (VPTR),Y
+3580   3400~                    STA     CURY
+3581   3400~                    JSR     INCPTR
+3582   3400~                    JSR     GOTO
+3583   3400~            PTX2     LDA     (VPTR),Y
+3584   3400~                    BEQ     PTX3
+3585   3400~                    JSR     COUT
+3586   3400~                    JSR     INCPTR
+3587   3400~                    JMP     PTX2
+3588   3400~            PTX3     JSR     INCPTR
+3589   3400~                    JMP     PTX1
+3590   3400~            PTX4     RTS
+3591   3400~            INCPTR  INC     VPTR
+3592   3400~                    BNE     INCP1
+3593   3400~                    INC     VPTR+1
+3594   3400~            INCP1   RTS
+3595   3400~            ;
+3596   3400~            ;----------------------------------------------------------------------
+3597   3400~            ; TABLES
+3598   3400~            ;----------------------------------------------------------------------
+3599   3400~            ;
+3600   3400~            PROKEY  .TEXT   "QRBN"
+3601   3400~            PROTYP  .BYTE   $05,$04,$03,$02 ;engine piece types
+3602   3400~            PLET    .TEXT   "PPNBRQK?"   ;letter of piece type 0-7
+3603   3400~            PNIDX   .BYTE   0,0,6,12,18,24,30,0 ;piece type to name
+3604   3400~            PNAME   .TEXT   "Pawn  "
+3605   3400~                    .TEXT   "Knight"
+3606   3400~                    .TEXT   "Bishop"
+3607   3400~                    .TEXT   "Rook  "
+3608   3400~                    .TEXT   "Queen "
+3609   3400~                    .TEXT   "King  "
+3610   3400~            COLTXT  .TEXT   "WhiteBlack"
+3611   3400~            SPINCH  .BYTE   $7C,$2F,$2D,$5C
+3612   3400~            LEVBUD  .BYTE   6,8,10,12    ;BUDGET of level 1-4
+3613   3400~            ;
+3614   3400~            ;  status texts
+3615   3400~            ;
+3616   3400~            STTAB   .BYTE   0
+3617   3400~            STCHK   .TEXT   "Check"
+3618   3400~                    .BYTE   0
+3619   3400~            STLOS   .TEXT   "Checkmate, Usurpator wins"
+3620   3400~                    .BYTE   0
+3621   3400~            STWIN   .TEXT   "Checkmate, you win"
+3622   3400~                    .BYTE   0
+3623   3400~            STPAT   .TEXT   "Stalemate, a draw"
+3624   3400~                    .BYTE   0
+3625   3400~            STILL   .TEXT   "Move not possible"
+3626   3400~                    .BYTE   0
+3627   3400~            STPRO   .TEXT   "Promote to Q, R, B or N"
+3628   3400~                    .BYTE   0
+3629   3400~            STEND   .TEXT   "Game over"
+3630   3400~                    .BYTE   0
+3631   3400~            ;
+3632   3400~            ;  VT100 sequences
+3633   3400~            ;
+3634   3400~            STRS
+3635   3400~            SCLS    .BYTE   $1B
+3636   3400~                    .TEXT   "[0m"
+3637   3400~                    .BYTE   $1B
+3638   3400~                    .TEXT   "[2J"
+3639   3400~                    .BYTE   0
+3640   3400~            SREV    .BYTE   $1B
+3641   3400~                    .TEXT   "[7m"
+3642   3400~                    .BYTE   0
+3643   3400~            SNORM   .BYTE   $1B
+3644   3400~                    .TEXT   "[0m"
+3645   3400~                    .BYTE   0
+3646   3400~            SCUROF  .BYTE   $1B
+3647   3400~                    .TEXT   "[?25l"
+3648   3400~                    .BYTE   0
+3649   3400~            SCURON  .BYTE   $1B
+3650   3400~                    .TEXT   "[?25h"
+3651   3400~                    .BYTE   0
+3652   3400~            TXBEST  .TEXT   "  best "
+3653   3400~                    .BYTE   0
+3654   3400~            TXNONE  .TEXT   "     "
+3655   3400~                    .BYTE   0
+3656   3400~            ;
+3657   3400~            ;  screen texts: column, row, text, $00 ... $FF
+3658   3400~            ;
+3659   3400~            TEXTS   .BYTE   PCOL,2
+3660   3400~                    .TEXT   "USURPATOR II, H.G. Muller"
+3661   3400~                    .BYTE   0
+3662   3400~                    .BYTE   PCOL,3
+3663   3400~                    .TEXT   "KIM-1 VT100 version"
+3664   3400~                    .BYTE   0
+3665   3400~                    .BYTE   PCOL,ROWYOU
+3666   3400~                    .TEXT   "You   :"
+3667   3400~                    .BYTE   0
+3668   3400~                    .BYTE   PCOL,ROWYOU+1
+3669   3400~                    .TEXT   "Level :"
+3670   3400~                    .BYTE   0
+3671   3400~                    .BYTE   PCOL,ROWLAS
+3672   3400~                    .TEXT   "You   :"
+3673   3400~                    .BYTE   0
+3674   3400~                    .BYTE   PCOL,ROWLAS+1
+3675   3400~                    .TEXT   "I move:"
+3676   3400~                    .BYTE   0
+3677   3400~                    .BYTE   PCOL,ROWMOV
+3678   3400~                    .TEXT   "Move  :"
+3679   3400~                    .BYTE   0
+3680   3400~                    .BYTE   PCOL,ROWTHK
+3681   3400~                    .TEXT   "Think :"
+3682   3400~                    .BYTE   0
+3683   3400~                    .BYTE   PCOL,ROWKEY
+3684   3400~                    .TEXT   "Key   >"
+3685   3400~                    .BYTE   0
+3686   3400~                    .BYTE   PCOL,18
+3687   3400~                    .TEXT   "e2e4 RET  your move"
+3688   3400~                    .BYTE   0
+3689   3400~                    .BYTE   PCOL,19
+3690   3400~                    .TEXT   "BS        back one key"
+3691   3400~                    .BYTE   0
+3692   3400~                    .BYTE   PCOL,20
+3693   3400~                    .TEXT   "N         new game"
+3694   3400~                    .BYTE   0
+3695   3400~                    .BYTE   PCOL,21
+3696   3400~                    .TEXT   "S         swap sides"
+3697   3400~                    .BYTE   0
+3698   3400~                    .BYTE   PCOL,22
+3699   3400~                    .TEXT   "L         level 1-4"
+3700   3400~                    .BYTE   0
+3701   3400~                    .BYTE   PCOL,23
+3702   3400~                    .TEXT   "R redraw  Q quit"
+3703   3400~                    .BYTE   0
+3704   3400~                    .BYTE   $FF
+3705   3400~            ;
+3706   3400~            ;----------------------------------------------------------------------
+3707   3400~            ; VARIABLES (FIRST must be <> 0 at the start: it is in the binary)
+3708   3400~            ;----------------------------------------------------------------------
+3709   3400~            ;
+3710   3400~            FIRST   .BYTE   $FF          ;<> 0: a new game, draw a new screen
+3711   3400~            KEEPST  .BYTE   0            ;status text for the next VTIN
+3712   3400~            LEVEL   .BYTE   0            ;level 1-4, 0: not set yet
+3713   3400~            PSIDE   .BYTE   $08          ;the player's colour, $08 white, $00 black
+3714   3400~            LPF     .BYTE   $FF          ;the player's last move: from, to, piece
+3715   3400~            LPT     .BYTE   0
+3716   3400~            LPP     .BYTE   0
+3717   3400~            LCF     .BYTE   $FF          ;the engine's last move
+3718   3400~            LCT     .BYTE   0
+3719   3400~            LCP     .BYTE   0
+3720   3400~            MOVPEN  .BYTE   0            ;1 player, 2 engine has moved
+3721   3400~            PROTY   .BYTE   0            ;promotion: piece type (0: queen/none)
+3722   3400~            PROSQ   .BYTE   0            ;promotion square
+3723   3400~            VMODE   .BLOCK  1            ;0 play, 1 game over
+3724   3400~            VSTAT  .BLOCK  1            ;status text, see STTAB
+3725   3400~            ENTN    .BLOCK  1            ;keys typed
+3726   3400~            ENTBUF  .BLOCK  4            ;the move typed
+3727   3400~            TYPED   .BLOCK  1            ;<> 0: a move is being typed
+3728   3400~            TFROM   .BLOCK  1            ;the typed move
+3729   3400~            TTO     .BLOCK  1
+3730   3400~            INCHK   .BLOCK  1            ;<> 0: the side to move is in check
+3731   3400~            NLEGAL  .BLOCK  1            ;number of legal moves
+3732   3400~            MLN     .BLOCK  1            ;number of moves in the list
+3733   3400~            MLI     .BLOCK  1
+3734   3400~            KFND    .BLOCK  1            ;KCHK: a king can be taken
+3735   3400~            TMOK    .BLOCK  1
+3736   3400~            TMID    .BLOCK  1
+3737   3400~            SIPTR   .BLOCK  1            ;TRYMV: the move
+3738   3400~            SBPTR   .BLOCK  1
+3739   3400~            SMODE   .BLOCK  1
+3740   3400~            SSTUK   .BLOCK  1
+3741   3400~            STOST   .BLOCK  1
+3742   3400~            TMPV    .BLOCK  1
+3743   3400~            TMPX    .BLOCK  1
+3744   3400~            IDX     .BLOCK  1
+3745   3400~            SQ      .BLOCK  1
+3746   3400~            PIECE2  .BLOCK  1
+3747   3400~            CURX    .BLOCK  1
+3748   3400~            CURY    .BLOCK  1
+3749   3400~            SAVX    .BLOCK  1
+3750   3400~            IOX     .BLOCK  1
+3751   3400~            IOY     .BLOCK  1
+3752   3400~            SPIN    .BLOCK  1
+3753   3400~            MLF     .BLOCK  MAXML        ;the moves: from
+3754   3400~            MLT     .BLOCK  MAXML        ;to
+3755   3400~            MLM     .BLOCK  MAXML        ;MODE
+3756   3400~            MLOK    .BLOCK  MAXML        ;1: legal
+3757   3400~            SHADOW  .BLOCK  64           ;what is on each screen square
+3758   3400             #ENDIF
+3759   3400             ;
+3760   3400              .end
+
+ptasm: Number of errors = 0
+
+Label        Value      Label        Value      Label        Value
+------------------      ------------------      ------------------
+AB1           2D7A      ABS           2D71      AGRES         00BC
+ALARM         00BB      AST1          2B07      BACK          20F7
+BAD           2528      BDT           00D3      BEG           33D0
+BLANK         2FAA      BONUS         00C9      BORD          0000
+BPTR          00A6      BREAK         237A      BT1           2EC2
+BUDGET        000A      BUIT          2EB3      CHECK         215F
+CK1           2162      CLASS         00A9      CODE          00CE
+COMP          2D85      COST          008B      CRLF          2F9B
+CUTOFF        22EE      D1            2D61      DEKCNT        00D5
+DEKFLG        00D7      DENK          250E      DEPTH         008A
+DFLG          00C6      DIF           2D3C      DKLP          2200
+DL            26E4      DOEZET        29A6      DREIG         00D1
+DTST          271E      DYNAM         2845      DYNVAL        009D
+DZ1           29DF      DZ2           29DB      DZ3           29C6
+E1            2A48      E2            2A67      E3            2A72
+EDATA         33F8      EINDE         213C      EINDSP        00B5
+EP            29AE      ERLP          2027      ERR           2181
+ESP           2B71      ETEXT         2F8B      ETYD          0080
+EVAL          2A42      EXTRA         00B9      EZERO         00DC
+FMAT          DD00      GEP           24E3      GETCH         1E5A
+GOOD          2533      GRP           3390      GST           2ADC
+GST2          2ADE      HOEK          2A2D      ILP           2F61
+ILS1          2106      INALL         2F8B      INDIR         250B
+INIT          2F21      INLEES        20FA      IOSAVX        00DB
+IPTR          00A1      JNZ           2458      JPTR          00A4
+K1            2E07      K1A           2DAB      K2            2DB7
+K3            2DF2      K4            2DEA      K5            2DCC
+KCNT          0091      KFLG          00C3      KIJK          2D88
+KLEUR         0088      KP1           00CC      KP2           00CD
+KPOS          00C2      KPT           2EC4      KPT1          2ECF
+KPT2          2ED5      KR1           2709      KT0           2CEA
+KT1           2CF0      KT2           2D38      KT3           2D1C
+KT4           2D04      KT5           2D28      KT6           2D36
+KTEL          2CDA      L1            23B0      L10           27FC
+L11           280A      L11A          2824      L11B          281D
+L11C          2822      L12           2835      L2            2483
+L3            2489      L4A           2473      L4B           248F
+L4C           247A      L4D           245B      L4E           2428
+L4F           242B      L4G           2416      L4H           2414
+L5            247D      L5A           246A      L6            24AE
+L7            24B6      L7A           24B9      L8            2834
+L8A           27EA      L8B           2567      L8C           2577
+L9            27C3      L90           2776      L901          25A6
+L902          2591      L903          2580      L9A           2559
+L9C           266B      L9D           27D1      L9D1          2668
+L9E           264D      L9F           2746      L9H           2633
+L9I           260E      L9I1          2610      L9J           2653
+L9J1          262B      L9M           27C1      L9M1          274F
+L9M2          2774      L9N           26F8      L9N1          2677
+L9N2          268C      L9N3          26EA      L9N4          26B9
+L9N5          26F4      L9N6          26D2      L9N7          26A7
+L9N8          2674      L9P           261D      L9Q           2789
+L9Q1          2787      L9Q2          2794      L9Q3          2792
+L9Q4          27AA      L9Q5          27BA      L9Q6          27BE
+L9R           2741      LAST          00B6      LBR           2470
+LDG           21DF      LIJN          2E86      LIMIT         009F
+LINE          00BD      LLP           263F      LOOP          2006
+LY0           2E88      LY1           2EA5      LY2           2EB2
+LZET          2154      M1            2109      M1A           203C
+M2            2148      M3            214A      M5            2083
+M5A           2081      M5B           2077      M5C           206F
+MAIN          2003      MARK          0040      MAT           D800
+MAXCOS        008D      MAXDEP        008C      MAXVAL        0099
+MD0           2250      MD1           2252      MERK          2E25
+MES1          2330      MES3          2333      MES4          2335
+MES5          2341      MES6          234D      MFLG          00DA
+MIJNST        2356      MK1           2E35      MK2           2E48
+MOB           00B4      MOB2          00C7      MODE          0090
+MONIT         1C4F      MOVDIR        00C1      MSCHK         C700
+MTMOB         2CAE      MTYD          0082      MVELD         00BA
+NB1           287C      NCT           28B8      NDIR          2369
+NDK           28CD      NKV           2B9C      NKV2          2B9E
+NKV3          2B97      NL1           23AB      NL2           23B2
+NL3           2395      NOSTUK        22A9      NOTA          3640
+NPB           2B67      NR            00BF      NTN           209C
+NUMA          2FB0      NVELD         229A      NZ            24AB
+NZET          23BD      OD1           2A1A      OKFLG         00CA
+OLDSV         00A3      OLDTV         00A8      OMODE         00BE
+ONTDOE        29F7      ONTEP         29FF      ONTROK        2A0D
+OSTK          0107      OUTALL        2F93      OUTCH         1EA0
+OVFLW         283E      P1            2D7B      PAARD         2E5A
+PANIK         00D9      PASFLG        00B3      PAT           22E8
+PD0           2E60      PD1           2E7C      PD2           2E82
+PFLG          00CB      PFP1          2283      POSVAL        32C0
+PPTR          00AB      PRICE         33A0      PRIFLG        2FBC
+PRISAV        00C0      PROC          2560      PROCES        0094
+PROM          2C05      PRT           2D7F      PRTBYT        1E3B
+PT0           2A81      PT1           2A94      PT2           2A8A
+PTA           2A82      PTB           2A8C      PTST          2A7E
+PVELD         2193      PZET          218C      RANDOM        00B2
+RANGE         3300      REG           2121      RET           22F2
+RICHT         33D8      ROK           29BA      RPTR          00A5
+S1            2C8C      S2FLG         00D2      SAVS          0106
+SAVT          0105      SCAN          2288      SCAN0         21A8
+SCAN1         2223      SCAN2         2298      SCAN3         2294
+SCHAAK        3900      SCOD          33E8      SDIF          00D8
+SFLG          00CF      SP1           2BB4      SP2           2BBB
+SP3           2BC9      SP4           2BD0      SP5           2BE7
+SP6           2C00      SPEED         2053      SPLIT         2D67
+SPTR          00B7      SST           00D0      ST0           2B0A
+ST1           2C0E      ST1A          2B04      ST2           2C1A
+ST2A          2B5A      ST2B          2C37      ST2C          2B2E
+ST2D          2B2C      ST2E          2B4A      ST2F          2B57
+ST3           2C56      ST4           2C5C      ST4A          2C6C
+ST5           2C72      START         2000      STAT          2A95
+STATUS        2EF3      STAVAL        009B      STE1          2316
+STEST         2324      STS1          232F      STS2          2315
+STUK          008E      SUM           00B0      SV            00A2
+SZ            2237      SZET          223B      T1CL          1744
+TD            26E0      TICKS         00C4      TIME          C34E
+TMP           00B8      TNOD          00C5      TOREN         3680
+TOSTUK        008F      TOX           0092      TOY           0093
+TPZ           0078      TV            00A7      TZET          2CC2
+UD1           2E11      UD2           2E1B      UNEQ          2CD7
+UPDAT         2E08      VALDIR        2385      VFLG          00C8
+VLG           21F6      W1            2C9A      W2            2CAB
+WAARDE        2C8D      WAZ           2B75      WDK           2996
+WEP           2A9D      WI1           2E20      WIN           2150
+WIS           2E1C      WISSEL        29E9      WORK          3400
+WPTR          00AA      WR0           2AAF      WR1           2ABA
+WR2           2AC1      WR3           2ACA      WRAX          2FB4
+WROK          2AA2      WS1           25BE      WS2           25C0
+WS3           25F0      WS4           2602      WSK           2606
+WT1           2EE3      WTAB          33C0      WTL           2EE4
+WTYD          2ED6      X0            20C7      X1            20D2
+X2            27DD      XCNT          00AC      XDIR          3370
+XSAV          00AE      YCNT          00AD      YDIR          3380
+ZAZ           2B87      ZET           0096      ZETTEN        0089
+ZL1           2888      ZL2           2890      ZTST          2CC5
