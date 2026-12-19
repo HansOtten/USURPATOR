@@ -40,3 +40,5 @@ the assembled version result "Usurpator II AIM 65.srec" is identical.
 
 https://home.hccnet.nl/h.g.muller/chess.html.
 https://www.chessprogramming.org/Harm_Geert_Muller
+
+![screenshot](SCREENSHOT.png)
