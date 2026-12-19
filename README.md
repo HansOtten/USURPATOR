@@ -8,13 +8,14 @@ See the book for the original listing.
 
 Translated to English (based upon the book and an anonymous CW Moser assembler formatted source)
 to standard 6502 assembler (TASM32).
-
+```
    ***********************************
    *       USURPATOR II              *
    * CHESS  PROGRAM FOR THE 6502     *
    * Author: H.G. MULLER             *
    * COPYRIGHT 1983                  * 
    ***********************************
+```
 Assember source and KIM-1 adaptations Hans Otten, March 2025
 
 The program starts at KIM-1 $2000, AIM 65 $0200 and is ready for input.
