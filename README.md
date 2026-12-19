@@ -7,7 +7,7 @@ As published in the book Computerschaak 1983 HG Muller Wolfkamp Uitgeverij
 See the book for the original listing.
 
 Translated to English (based upon the book and an anonymous CW Moser assembler formatted source)
-to standard 6502 assembler (TASM32).
+to standard 6502 assembler (ptasm).
 ```
    ***********************************
    *       USURPATOR II              *
